@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { CoinGecko } from "../src/coingecko.js";
+import { loadConfig } from "../src/config.js";
+import { EvidenceLedger } from "../src/evidence.js";
+import { SolanaRpc } from "../src/solana.js";
+import { runTool, safeArithmetic } from "../src/tools.js";
+
+const MINT = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
+
+function fakeFetch(routes: Record<string, unknown>) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const f = (async (url: string, init?: RequestInit) => {
+    calls.push({ url, init });
+    let body: unknown;
+    if (init?.method === "POST") { const r = routes[`rpc:${JSON.parse(String(init.body)).method}`]; body = r && { jsonrpc: "2.0", id: 1, result: r }; }
+    else body = Object.entries(routes).find(([k]) => url.includes(k))?.[1];
+    return new Response(JSON.stringify(body ?? { error: "no route" }), { status: body ? 200 : 404 });
+  }) as typeof fetch;
+  return { f, calls };
+}
+
+function deps(routes: Record<string, unknown>) {
+  const cfg = loadConfig({ COINGECKO_API_KEY: "test-key", COINGECKO_PLAN: "pro" });
+  const { f, calls } = fakeFetch(routes);
+  const ledger = new EvidenceLedger();
+  return { d: { cg: new CoinGecko(cfg, f), rpc: new SolanaRpc("http://rpc", f), ledger }, calls, ledger };
+}
+
+describe("tools", () => {
+  it("records evidence, sends the key as a header and keeps it out of the cited URL", async () => {
+    const { d, calls, ledger } = deps({ "/info": { data: { attributes: { holders: { count: 812345 } } } } });
+    const r = await runTool("onchain_token_info", { address: MINT }, d);
+    expect(r.isError).toBe(false);
+    expect(JSON.parse(r.content).evidence_id).toBe("E1");
+    expect((calls[0].init?.headers as Record<string, string>)["x-cg-pro-api-key"]).toBe("test-key");
+    expect(ledger.get("E1")!.source).not.toContain("test-key");
+  });
+
+  it("reads mint authorities from Solana RPC", async () => {
+    const { d } = deps({
+      "rpc:getAccountInfo": { value: { owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", data: { parsed: { type: "mint", info: { decimals: 6, supply: "6999990000000000", mintAuthority: null, freezeAuthority: null } } } } },
+    });
+    const r = await runTool("solana_mint_account", { address: MINT }, d);
+    const data = JSON.parse(r.content).data;
+    expect(data).toMatchObject({ mintAuthority: null, freezeAuthority: null, decimals: 6, supply: 6999990000 });
+  });
+
+  it("rejects bad addresses before any request", async () => {
+    const { d, calls } = deps({});
+    const r = await runTool("onchain_token", { address: "not-an-address" }, d);
+    expect(r.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("returns API failures as tool errors, not exceptions", async () => {
+    const { d } = deps({});
+    const r = await runTool("onchain_top_holders", { address: MINT }, d);
+    expect(r).toMatchObject({ isError: true });
+    expect(r.content).toMatch(/HTTP 404/);
+  });
+
+  it("calculate needs real evidence ids and only does arithmetic", async () => {
+    const { d } = deps({});
+    expect((await runTool("calculate", { expression: "1+1", label: "x", inputs: ["E1"] }, d)).isError).toBe(true);
+    d.ledger.add("x", "s", { a: 1 });
+    const ok = await runTool("calculate", { expression: "(1520000 / 48000000) * 100", label: "liq %", inputs: ["E1"] }, d);
+    expect(JSON.parse(ok.content).data.result).toBeCloseTo(3.1667, 3);
+    expect(() => safeArithmetic("process.exit()")).toThrow();
+    expect(() => safeArithmetic("1e3 + 2")).not.toThrow();
+  });
+});

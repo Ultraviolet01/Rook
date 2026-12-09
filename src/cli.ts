@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Keypair } from "@solana/web3.js";
+import { investigate } from "./agent.js";
+import { anchorHash, explorerUrl, loadKeypair, verifyAnchor } from "./anchor.js";
+import { loadConfig } from "./config.js";
+import { memoHash, renderReport } from "./report.js";
+
+const USAGE = `Rook: grounded due-diligence memos for Solana tokens
+
+Usage:
+  rook <mint address | ticker | name> [--anchor] [--out <dir>]
+  rook verify <memo dir>
+  rook keygen              create the devnet keypair used by --anchor
+
+  --anchor   write the memo's SHA-256 to Solana (Memo program) and record the signature
+  --out      output folder (default: memos/)
+`;
+
+async function main(argv: string[]) {
+  const cfg = loadConfig();
+  if (!argv.length || argv.includes("-h") || argv.includes("--help")) return void console.log(USAGE);
+
+  if (argv[0] === "keygen") {
+    if (existsSync(cfg.anchorKeypairPath)) throw new Error(`${cfg.anchorKeypairPath} already exists`);
+    const kp = await Keypair.generate();
+    writeFileSync(cfg.anchorKeypairPath, JSON.stringify(Array.from(kp.secretKey)), { mode: 0o600 });
+    console.log(`Wrote ${cfg.anchorKeypairPath}\nAddress: ${kp.publicKey.toBase58()}\nFund it on devnet: https://faucet.solana.com`);
+    return;
+  }
+
+  if (argv[0] === "verify") {
+    const dir = argv[1];
+    if (!dir) throw new Error("rook verify <memo dir>");
+    const report = readFileSync(join(dir, "memo.md"), "utf8");
+    const evidence = readFileSync(join(dir, "evidence.json"), "utf8");
+    const hash = memoHash(report, evidence);
+    const anchorFile = join(dir, "anchor.json");
+    if (!existsSync(anchorFile)) return void console.log(`hash ${hash}\nNo anchor.json: this memo was not anchored.`);
+    const a = JSON.parse(readFileSync(anchorFile, "utf8")) as { signature: string; hash: string; rpc: string };
+    const ok = a.hash === hash && (await verifyAnchor(a.signature, hash, a.rpc));
+    console.log(ok ? `VERIFIED: memo matches the hash anchored in ${explorerUrl(a.signature, a.rpc)}` : `MISMATCH: memo or evidence changed since it was anchored (local ${hash}).`);
+    process.exitCode = ok ? 0 : 1;
+    return;
+  }
+
+  const anchor = argv.includes("--anchor");
+  const outIdx = argv.indexOf("--out");
+  const outRoot = outIdx >= 0 ? argv[outIdx + 1] : "memos";
+  const target = argv.filter((a, i) => !a.startsWith("--") && !(outIdx >= 0 && i === outIdx + 1)).join(" ").trim();
+  if (!cfg.coingeckoKey) console.error("warning: COINGECKO_API_KEY is not set; requests may be rate-limited or refused.");
+
+  console.error(`Investigating ${target} ...`);
+  const result = await investigate(target, cfg, {
+    onEvent: (e) => {
+      if (e.type === "tool") console.error(`  ${e.ok ? "✓" : "✗"} ${e.name} ${JSON.stringify(e.input)}`);
+      else console.error(`  ↻ grounding check flagged ${e.issues} figure(s); asking the agent to fix them`);
+    },
+  });
+
+  const report = renderReport(target, result);
+  const evidence = JSON.stringify(result.ledger.all(), null, 2);
+  const dir = join(outRoot, `${target.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 48)}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "memo.md"), report);
+  writeFileSync(join(dir, "evidence.json"), evidence);
+
+  console.log(report);
+  console.error(`Saved to ${dir}`);
+
+  if (anchor) {
+    const hash = memoHash(report, evidence);
+    const sig = await anchorHash(hash, cfg.anchorRpc, await loadKeypair(cfg.anchorKeypairPath));
+    writeFileSync(join(dir, "anchor.json"), JSON.stringify({ signature: sig, hash, rpc: cfg.anchorRpc }, null, 2));
+    console.error(`Anchored on Solana: ${explorerUrl(sig, cfg.anchorRpc)}`);
+  }
+}
+
+main(process.argv.slice(2)).catch((err) => {
+  console.error(`error: ${(err as Error).message}`);
+  process.exitCode = 1;
+});

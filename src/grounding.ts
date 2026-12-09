@@ -1,0 +1,100 @@
+import type { EvidenceLedger } from "./evidence.js";
+
+/**
+ * Grounding check. Every figure in the memo must sit in a line that cites evidence
+ * ([E3]), and the figure must match a number inside the evidence it cites, within the
+ * rounding its own display precision implies. Anything else is reported as ungrounded.
+ */
+export interface Figure {
+  text: string;
+  value: number;
+  tolerance: number;
+  isPercent: boolean;
+}
+
+export interface GroundingIssue {
+  line: number;
+  figure?: string;
+  reason: string;
+}
+
+const SUFFIX: Record<string, number> = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 };
+
+/** Pull the figures worth checking out of one line of prose. */
+export function extractFigures(line: string): Figure[] {
+  const cleaned = line
+    .replace(/\[E\d+(?:\s*,\s*E\d+)*\]/g, " ") // citation markers
+    .replace(/https?:\/\/\S+/g, " ") // URLs
+    .replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g, " ") // Solana addresses
+    .replace(/\b\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?\b/g, " ") // dates
+    .replace(/\b(?:top|last|past|next)[\s-]+\d+\b/gi, " ") // "top 10", "last 30"
+    .replace(/\b\d+\s*(?:h|d|days?|hours?|weeks?|months?|years?)\b/gi, " "); // "24h", "7 days"
+
+  const re = /(\$)?(-?\d[\d,]*(?:\.\d+)?)\s*([kKmMbBtT](?![a-zA-Z])|million|billion|thousand|trillion)?\s*(%)?/g;
+  const out: Figure[] = [];
+  for (const m of cleaned.matchAll(re)) {
+    const [, dollar, num, suf, pct] = m;
+    const digits = num.replace(/,/g, "");
+    const raw = Number(digits);
+    if (!Number.isFinite(raw)) continue;
+    // Bare small integers ("3 pools", "2 red flags") are counts in prose, not data claims.
+    if (!dollar && !pct && !suf && !digits.includes(".") && Math.abs(raw) < 100) continue;
+    const s = suf?.toLowerCase();
+    const mult = s ? (s.startsWith("th") ? 1e3 : s.startsWith("mi") ? 1e6 : s.startsWith("bi") ? 1e9 : s.startsWith("tr") ? 1e12 : SUFFIX[s[0]]) : 1;
+    const decimals = digits.includes(".") ? digits.split(".")[1].length : 0;
+    out.push({
+      text: m[0].trim(),
+      value: raw * mult,
+      tolerance: 0.5 * 10 ** -decimals * mult, // half a unit of the last shown digit
+      isPercent: Boolean(pct),
+    });
+  }
+  return out;
+}
+
+/** Every number anywhere inside a JSON value, including numeric strings. */
+export function numbersIn(data: unknown, acc: number[] = []): number[] {
+  if (typeof data === "number" && Number.isFinite(data)) acc.push(data);
+  else if (typeof data === "string") {
+    const t = data.trim();
+    if (/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(t)) acc.push(Number(t));
+  } else if (Array.isArray(data)) data.forEach((d) => numbersIn(d, acc));
+  else if (data && typeof data === "object") Object.values(data).forEach((d) => numbersIn(d, acc));
+  return acc;
+}
+
+export function matches(fig: Figure, candidates: number[]): boolean {
+  const variants = fig.isPercent ? [fig.value, fig.value / 100] : [fig.value];
+  return candidates.some((c) =>
+    variants.some((v, i) => {
+      const tol = i === 1 ? fig.tolerance / 100 : fig.tolerance;
+      // Allow the sign to be dropped in prose ("down 12%") and a 0.5% relative slack.
+      return Math.abs(Math.abs(c) - Math.abs(v)) <= tol + Math.abs(v) * 0.005;
+    }),
+  );
+}
+
+export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingIssue[] {
+  const issues: GroundingIssue[] = [];
+  const lines = memo.split("\n");
+  let inSources = false;
+  lines.forEach((line, i) => {
+    if (/^#+\s*(sources|evidence)/i.test(line)) inSources = true;
+    else if (/^#+\s/.test(line)) inSources = false;
+    if (inSources || /^\s*#/.test(line)) return;
+
+    const figures = extractFigures(line);
+    const ids = [...line.matchAll(/E\d+/g)].map((m) => m[0]).filter((id, j, a) => a.indexOf(id) === j && /\[[^\]]*$/.test(line.slice(0, line.indexOf(id) + 1)));
+    for (const id of ids) if (!ledger.get(id)) issues.push({ line: i + 1, reason: `cites ${id}, which does not exist` });
+    if (!figures.length) return;
+    if (!ids.length) {
+      issues.push({ line: i + 1, figure: figures[0].text, reason: "figure with no citation" });
+      return;
+    }
+    const pool = ids.flatMap((id) => (ledger.get(id) ? numbersIn(ledger.get(id)!.data) : []));
+    for (const f of figures) {
+      if (!matches(f, pool)) issues.push({ line: i + 1, figure: f.text, reason: `not found in cited evidence ${ids.join(", ")}` });
+    }
+  });
+  return issues;
+}

@@ -1,0 +1,50 @@
+import type { Config } from "./config.js";
+import { getJson, type FetchLike } from "./http.js";
+
+/** Thin CoinGecko client. Returns raw JSON plus the public URL (without the key) for citation. */
+export class CoinGecko {
+  constructor(private cfg: Config, private f: FetchLike = fetch) {}
+
+  async get(path: string, params: Record<string, string | number | undefined> = {}) {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined) qs.set(k, String(v));
+    const url = `${this.cfg.coingeckoBase}${path}${qs.size ? `?${qs}` : ""}`;
+    const headers: Record<string, string> = {};
+    if (this.cfg.coingeckoKey) headers[this.cfg.coingeckoHeader] = this.cfg.coingeckoKey;
+    const data = await getJson(this.f, url, headers);
+    return { url, data };
+  }
+
+  search(query: string) {
+    return this.get("/search", { query });
+  }
+  coin(id: string) {
+    return this.get(`/coins/${encodeURIComponent(id)}`, {
+      localization: "false", tickers: "false", community_data: "false", developer_data: "false", sparkline: "false",
+    });
+  }
+  coinMarketChart(id: string, days: number) {
+    return this.get(`/coins/${encodeURIComponent(id)}/market_chart`, { vs_currency: "usd", days });
+  }
+  onchainToken(address: string) {
+    return this.get(`/onchain/networks/solana/tokens/${address}`, { include: "top_pools" });
+  }
+  onchainTokenInfo(address: string) {
+    return this.get(`/onchain/networks/solana/tokens/${address}/info`);
+  }
+  onchainTokenPools(address: string) {
+    return this.get(`/onchain/networks/solana/tokens/${address}/pools`, { sort: "h24_volume_usd_liquidity_desc" });
+  }
+  onchainTopHolders(address: string) {
+    return this.get(`/onchain/networks/solana/tokens/${address}/top_holders`);
+  }
+  onchainPoolOhlcv(pool: string, timeframe: "day" | "hour", limit: number) {
+    return this.get(`/onchain/networks/solana/pools/${pool}/ohlcv/${timeframe}`, { limit });
+  }
+  onchainPoolTrades(pool: string) {
+    return this.get(`/onchain/networks/solana/pools/${pool}/trades`);
+  }
+  categories() {
+    return this.get("/coins/categories");
+  }
+}

@@ -1,0 +1,109 @@
+# Rook
+
+**A Solana token due-diligence agent with a receipt for every number.**
+
+Give Rook a mint address, ticker or name. It pulls market, liquidity, holder and security data from the CoinGecko API, checks the token's authorities directly on Solana, and writes a short risk memo. Every figure in the memo cites the evidence it came from (`[E3]`). A grounding check then compares each figure against that evidence, and the memo's hash can be anchored on Solana so anyone can prove later that it wasn't edited.
+
+Built for the Long Tail hackathon, AI Agents track.
+
+```
+$ npm start -- JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN
+Investigating JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN ...
+  ✓ onchain_token {"address":"JUPy..."}
+  ✓ onchain_token_info {"address":"JUPy..."}
+  ✓ solana_mint_account {"address":"JUPy..."}
+  ...
+```
+
+## Why
+
+Agents that talk about tokens make numbers up. Rook is built so that it can't do that quietly:
+
+1. **Evidence ledger.** Every tool result gets an id (E1, E2, ...) and its exact source URL or RPC call.
+2. **Citations required.** The agent must end every line that states a figure with the ids it used.
+3. **Derived numbers are tools too.** Ratios and percentages go through a `calculate` tool, so they're in the ledger as well.
+4. **Grounding check.** Rook parses every figure in the memo (`$1.23B`, `41.3%`, `48.2M`) and checks it against the numbers in the evidence it cites, allowing only the rounding its display precision implies. If anything fails, the agent gets one repair pass with the exact failing lines. Any figure still unverified is printed at the bottom of the memo.
+5. **On-chain receipt (optional).** `--anchor` writes `rook:v1:<sha256 of memo + evidence>` to Solana with the Memo program. `rook verify <dir>` recomputes the hash and checks it against the transaction.
+
+## How the CoinGecko API is used
+
+CoinGecko is Rook's main data source. Its tools are:
+
+| Tool | Endpoint | Used for |
+|---|---|---|
+| `coingecko_search` | `/search` | Resolve a ticker or name to a coin id |
+| `coingecko_coin` | `/coins/{id}` | Price, market cap, FDV, volume, ATH, supply, Solana mint |
+| `coingecko_price_history` | `/coins/{id}/market_chart` | Price and volume trend |
+| `onchain_token` | `/onchain/networks/solana/tokens/{address}` | On-chain price, FDV, reserves for any token, listed or not |
+| `onchain_token_info` | `/onchain/networks/solana/tokens/{address}/info` | Mint/freeze authority, GT score, holder stats, socials |
+| `onchain_token_pools` | `/onchain/networks/solana/tokens/{address}/pools` | Pools by liquidity and volume, pool age |
+| `onchain_top_holders` | `/onchain/networks/solana/tokens/{address}/top_holders` | Holder concentration (Analyst plan) |
+| `onchain_pool_ohlcv` | `/onchain/networks/solana/pools/{pool}/ohlcv/day` | 30-day candles for the main pool |
+| `onchain_pool_trades` | `/onchain/networks/solana/pools/{pool}/trades` | Recent buy/sell pressure |
+
+The API key is sent as a header, so it never appears in the cited source URLs or in saved evidence. Every memo ends with "Price and market data provided by CoinGecko".
+
+## How Solana is used
+
+- **Independent on-chain checks.** `solana_mint_account` reads the mint account over Solana JSON-RPC (`getAccountInfo`) for mint authority, freeze authority, supply, decimals, token program and Token-2022 extensions. The agent compares these with CoinGecko's security fields and says whether they agree. `solana_largest_accounts` (`getTokenLargestAccounts`) is the fallback for holder concentration.
+- **Memo receipts.** With `--anchor`, the memo's hash is signed and written to Solana via the Memo program (devnet by default). `rook verify` checks it against the chain.
+
+## Setup
+
+Requires Node 20+.
+
+```bash
+git clone https://github.com/Ultraviolet01/Rook && cd Rook
+npm install
+cp .env.example .env    # add your CoinGecko key
+ant auth login          # or set ANTHROPIC_API_KEY in .env
+```
+
+Get a CoinGecko key from the hackathon's free Analyst access form, or a free Demo key (set `COINGECKO_PLAN=demo`; `onchain_top_holders` needs a paid plan, and Rook falls back to Solana RPC without it).
+
+## Usage
+
+```bash
+npm start -- <mint | ticker | name>              # write a memo
+npm start -- BONK                                # by ticker
+npm start -- <mint> --anchor                     # also anchor its hash on Solana devnet
+npm start -- verify memos/<folder>               # check a memo against its anchor
+npm start -- keygen                              # create the devnet keypair for --anchor
+```
+
+Each run saves `memo.md` and `evidence.json` (plus `anchor.json` when anchored) under `memos/`.
+
+To anchor, run `keygen`, fund the printed address at https://faucet.solana.com (devnet), then add `--anchor`.
+
+## Tests
+
+```bash
+npm test        # grounding check, tools (mocked HTTP/RPC), agent loop (scripted model)
+npm run typecheck
+```
+
+## Design notes
+
+- Model: Claude Opus 5.5 with adaptive thinking and server-side refusal fallback, run in a self-hosted tool loop (`src/agent.ts`) so judges can run it locally from this README.
+- Tool inputs are validated with Zod before any request; Solana addresses must be base58.
+- API errors come back to the agent as tool errors, so it records a data gap and carries on instead of guessing.
+- `calculate` accepts arithmetic only, and only with evidence ids that exist.
+
+## Layout
+
+```
+src/agent.ts       agent loop, system prompt, repair pass
+src/tools.ts       tool definitions and the evidence-recording runner
+src/grounding.ts   figure extraction and the grounding check
+src/coingecko.ts   CoinGecko client
+src/solana.ts      Solana RPC reads
+src/anchor.ts      Memo-program anchoring and verification
+src/report.ts      memo rendering, sources table, hash
+src/cli.ts         command line
+```
+
+Built from 1 December 2026 for the Long Tail hackathon. Not financial advice.
+
+## License
+
+MIT

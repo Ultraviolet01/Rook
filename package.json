@@ -1,0 +1,31 @@
+{
+  "name": "rook",
+  "version": "0.1.0",
+  "description": "Rook: a Solana token due-diligence agent where every number is traceable to CoinGecko or on-chain data.",
+  "type": "module",
+  "bin": {
+    "rook": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "tsx src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "@solana/web3.js": "^3.2.1",
+    "dotenv": "^18.0.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

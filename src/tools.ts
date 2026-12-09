@@ -1,0 +1,247 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import type { CoinGecko } from "./coingecko.js";
+import type { EvidenceLedger } from "./evidence.js";
+import type { SolanaRpc } from "./solana.js";
+import { round } from "./solana.js";
+
+const MAX_RESULT_CHARS = 14_000;
+const solAddress = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, "not a base58 Solana address");
+
+export interface ToolDeps {
+  cg: CoinGecko;
+  rpc: SolanaRpc;
+  ledger: EvidenceLedger;
+}
+
+interface ToolDef<S extends z.ZodTypeAny> {
+  name: string;
+  description: string;
+  schema: S;
+  jsonSchema: Anthropic.Tool["input_schema"];
+  run: (input: z.infer<S>, d: ToolDeps) => Promise<{ source: string; data: unknown }>;
+}
+
+function def<S extends z.ZodTypeAny>(t: ToolDef<S>) {
+  return t;
+}
+
+const addressInput = {
+  type: "object" as const,
+  properties: { address: { type: "string", description: "Solana token mint address (base58)" } },
+  required: ["address"],
+  additionalProperties: false,
+};
+const poolInput = {
+  type: "object" as const,
+  properties: { pool: { type: "string", description: "Solana pool address (base58), from token pools" } },
+  required: ["pool"],
+  additionalProperties: false,
+};
+
+// --- slimmers keep tool results small and focused; the full response URL is kept as the source ---
+
+function slimCoin(d: any) {
+  const md = d?.market_data ?? {};
+  return {
+    id: d?.id, symbol: d?.symbol, name: d?.name, categories: d?.categories,
+    platforms: d?.platforms, market_cap_rank: d?.market_cap_rank,
+    price_usd: md.current_price?.usd, market_cap_usd: md.market_cap?.usd,
+    fully_diluted_valuation_usd: md.fully_diluted_valuation?.usd, total_volume_usd: md.total_volume?.usd,
+    price_change_pct_24h: md.price_change_percentage_24h, price_change_pct_7d: md.price_change_percentage_7d,
+    price_change_pct_30d: md.price_change_percentage_30d, ath_usd: md.ath?.usd,
+    ath_change_pct: md.ath_change_percentage?.usd, ath_date: md.ath_date?.usd,
+    circulating_supply: md.circulating_supply, total_supply: md.total_supply, max_supply: md.max_supply,
+    last_updated: d?.last_updated,
+  };
+}
+
+function slimSearch(d: any) {
+  return {
+    coins: (d?.coins ?? []).slice(0, 8).map((c: any) => ({
+      id: c.id, name: c.name, symbol: c.symbol, market_cap_rank: c.market_cap_rank,
+    })),
+  };
+}
+
+function slimChart(d: any) {
+  const prices: [number, number][] = d?.prices ?? [];
+  const vols: [number, number][] = d?.total_volumes ?? [];
+  // Downsample to at most ~30 points so the model sees the shape without a huge payload.
+  const step = Math.max(1, Math.ceil(prices.length / 30));
+  return {
+    prices_usd: prices.filter((_, i) => i % step === 0 || i === prices.length - 1)
+      .map(([t, p]) => [new Date(t).toISOString().slice(0, 10), p]),
+    volumes_usd: vols.filter((_, i) => i % step === 0 || i === vols.length - 1)
+      .map(([t, v]) => [new Date(t).toISOString().slice(0, 10), v]),
+  };
+}
+
+function slimPools(d: any) {
+  return (d?.data ?? []).slice(0, 10).map((p: any) => ({
+    pool: p.attributes?.address, name: p.attributes?.name, dex: p.relationships?.dex?.data?.id,
+    created_at: p.attributes?.pool_created_at, reserve_usd: p.attributes?.reserve_in_usd,
+    volume_usd_24h: p.attributes?.volume_usd?.h24, price_change_pct_24h: p.attributes?.price_change_percentage?.h24,
+    transactions_24h: p.attributes?.transactions?.h24, base_token_price_usd: p.attributes?.base_token_price_usd,
+  }));
+}
+
+function truncate(data: unknown): unknown {
+  const s = JSON.stringify(data);
+  if (s.length <= MAX_RESULT_CHARS) return data;
+  return { truncated: true, note: `Result cut to ${MAX_RESULT_CHARS} chars`, partial_json: s.slice(0, MAX_RESULT_CHARS) };
+}
+
+/** Evaluate arithmetic only: digits, operators, parentheses, whitespace. No identifiers ever reach eval. */
+export function safeArithmetic(expr: string): number {
+  if (!/^[\d\s.+\-*/()eE]+$/.test(expr) || /[eE][^\d+\-]/.test(expr)) throw new Error("only numbers and + - * / ( ) are allowed");
+  // eslint-disable-next-line no-new-func
+  const v = Function(`"use strict"; return (${expr});`)();
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error("expression did not produce a finite number");
+  return v;
+}
+
+export const TOOLS = [
+  def({
+    name: "coingecko_search",
+    description: "Search CoinGecko for a coin by name, ticker or keyword. Returns CoinGecko coin ids. Use it when the user gives a ticker or name instead of a mint address.",
+    schema: z.object({ query: z.string().min(1).max(80) }),
+    jsonSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+    run: async ({ query }, d) => { const r = await d.cg.search(query); return { source: r.url, data: slimSearch(r.data) }; },
+  }),
+  def({
+    name: "coingecko_coin",
+    description: "Market data for a listed coin by CoinGecko id: price, market cap, FDV, volume, 24h/7d/30d change, ATH, supply, categories and contract addresses (platforms.solana is the mint).",
+    schema: z.object({ id: z.string().min(1).max(100) }),
+    jsonSchema: { type: "object", properties: { id: { type: "string", description: "CoinGecko coin id, e.g. 'jupiter-exchange-solana'" } }, required: ["id"], additionalProperties: false },
+    run: async ({ id }, d) => { const r = await d.cg.coin(id); return { source: r.url, data: slimCoin(r.data) }; },
+  }),
+  def({
+    name: "coingecko_price_history",
+    description: "Daily USD price and volume history for a listed coin (CoinGecko id), downsampled to ~30 points.",
+    schema: z.object({ id: z.string().min(1).max(100), days: z.number().int().min(1).max(365) }),
+    jsonSchema: { type: "object", properties: { id: { type: "string" }, days: { type: "integer", minimum: 1, maximum: 365 } }, required: ["id", "days"], additionalProperties: false },
+    run: async ({ id, days }, d) => { const r = await d.cg.coinMarketChart(id, days); return { source: r.url, data: slimChart(r.data) }; },
+  }),
+  def({
+    name: "onchain_token",
+    description: "CoinGecko on-chain (GeckoTerminal) data for any Solana token by mint, listed or not: on-chain price, FDV, market cap, 24h volume, total reserve and top pools.",
+    schema: z.object({ address: solAddress }),
+    jsonSchema: addressInput,
+    run: async ({ address }, d) => { const r = await d.cg.onchainToken(address); return { source: r.url, data: (r.data as any)?.data?.attributes ?? r.data }; },
+  }),
+  def({
+    name: "onchain_token_info",
+    description: "Token metadata and security from CoinGecko: mint/freeze authority, GT score, holder count and distribution, socials, description.",
+    schema: z.object({ address: solAddress }),
+    jsonSchema: addressInput,
+    run: async ({ address }, d) => { const r = await d.cg.onchainTokenInfo(address); return { source: r.url, data: (r.data as any)?.data?.attributes ?? r.data }; },
+  }),
+  def({
+    name: "onchain_token_pools",
+    description: "Top 10 DEX pools for a Solana token: DEX, pool age, liquidity (reserve_usd), 24h volume and transactions.",
+    schema: z.object({ address: solAddress }),
+    jsonSchema: addressInput,
+    run: async ({ address }, d) => { const r = await d.cg.onchainTokenPools(address); return { source: r.url, data: slimPools(r.data) }; },
+  }),
+  def({
+    name: "onchain_top_holders",
+    description: "Top holder wallets for a Solana token from CoinGecko, with labels where known. Needs a paid (Analyst) plan.",
+    schema: z.object({ address: solAddress }),
+    jsonSchema: addressInput,
+    run: async ({ address }, d) => { const r = await d.cg.onchainTopHolders(address); return { source: r.url, data: (r.data as any)?.data?.attributes ?? r.data }; },
+  }),
+  def({
+    name: "onchain_pool_ohlcv",
+    description: "Daily OHLCV candles for one pool (last 30 days). Use the top pool from onchain_token_pools.",
+    schema: z.object({ pool: solAddress }),
+    jsonSchema: poolInput,
+    run: async ({ pool }, d) => {
+      const r = await d.cg.onchainPoolOhlcv(pool, "day", 30);
+      const list: number[][] = (r.data as any)?.data?.attributes?.ohlcv_list ?? [];
+      return {
+        source: r.url,
+        data: { columns: ["date", "open", "high", "low", "close", "volume_usd"], rows: list.map(([t, ...rest]) => [new Date(t * 1000).toISOString().slice(0, 10), ...rest]) },
+      };
+    },
+  }),
+  def({
+    name: "onchain_pool_trades",
+    description: "Recent trades in one pool, summarised into buy/sell counts and USD volume, to judge recent sell pressure.",
+    schema: z.object({ pool: solAddress }),
+    jsonSchema: poolInput,
+    run: async ({ pool }, d) => {
+      const r = await d.cg.onchainPoolTrades(pool);
+      const trades = ((r.data as any)?.data ?? []).map((t: any) => t.attributes);
+      const sum = (k: string) => round(trades.filter((t: any) => t.kind === k).reduce((s: number, t: any) => s + Number(t.volume_in_usd ?? 0), 0), 2);
+      return {
+        source: r.url,
+        data: {
+          trades_sampled: trades.length,
+          first_trade_at: trades.at(-1)?.block_timestamp, last_trade_at: trades[0]?.block_timestamp,
+          buys: trades.filter((t: any) => t.kind === "buy").length, sells: trades.filter((t: any) => t.kind === "sell").length,
+          buy_volume_usd: sum("buy"), sell_volume_usd: sum("sell"),
+        },
+      };
+    },
+  }),
+  def({
+    name: "solana_mint_account",
+    description: "Read the token's mint account straight from Solana RPC: mint authority, freeze authority, supply, decimals, token program and Token-2022 extensions. Use this to independently verify CoinGecko's security fields.",
+    schema: z.object({ address: solAddress }),
+    jsonSchema: addressInput,
+    run: async ({ address }, d) => ({ source: `${d.rpc.url} getAccountInfo(${address})`, data: await d.rpc.mint(address) }),
+  }),
+  def({
+    name: "solana_largest_accounts",
+    description: "Top 20 token accounts for a mint from Solana RPC, with % of supply and the top-10 concentration. Accounts can be pools or exchanges, not individuals.",
+    schema: z.object({ address: solAddress }),
+    jsonSchema: addressInput,
+    run: async ({ address }, d) => {
+      const mint = await d.rpc.mint(address);
+      return { source: `${d.rpc.url} getTokenLargestAccounts(${address})`, data: { supply: mint.supply, ...(await d.rpc.largestAccounts(address, mint.supply)) } };
+    },
+  }),
+  def({
+    name: "calculate",
+    description: "Compute a derived figure (ratio, percentage, difference) from numbers already in the evidence. Recorded as evidence so the figure is traceable. Always use this instead of mental arithmetic.",
+    schema: z.object({ expression: z.string().min(1).max(200), label: z.string().min(1).max(120), inputs: z.array(z.string().regex(/^E\d+$/)).min(1) }),
+    jsonSchema: {
+      type: "object",
+      properties: {
+        expression: { type: "string", description: "Arithmetic only, e.g. '(1520000 / 48000000) * 100'" },
+        label: { type: "string", description: "What the result means, e.g. 'liquidity as % of market cap'" },
+        inputs: { type: "array", items: { type: "string" }, description: "Evidence ids the numbers came from, e.g. ['E3','E5']" },
+      },
+      required: ["expression", "label", "inputs"],
+      additionalProperties: false,
+    },
+    run: async ({ expression, label, inputs }, d) => {
+      const missing = inputs.filter((id) => !d.ledger.get(id));
+      if (missing.length) throw new Error(`unknown evidence ids: ${missing.join(", ")}`);
+      return { source: `calculate(${expression}) from ${inputs.join(", ")}`, data: { label, expression, result: safeArithmetic(expression), inputs } };
+    },
+  }),
+];
+
+export const toolDefinitions: Anthropic.Tool[] = TOOLS.map((t) => ({
+  name: t.name,
+  description: t.description,
+  input_schema: t.jsonSchema,
+  strict: true,
+}));
+
+/** Run one tool call. Errors come back as text so the model can adapt (e.g. a paid endpoint on a demo key). */
+export async function runTool(name: string, input: unknown, deps: ToolDeps): Promise<{ content: string; isError: boolean }> {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) return { content: `Unknown tool ${name}`, isError: true };
+  const parsed = tool.schema.safeParse(input);
+  if (!parsed.success) return { content: `Invalid input: ${parsed.error.message}`, isError: true };
+  try {
+    const { source, data } = await (tool.run as (i: unknown, d: ToolDeps) => Promise<{ source: string; data: unknown }>)(parsed.data, deps);
+    const ev = deps.ledger.add(name, source, data);
+    return { content: JSON.stringify({ evidence_id: ev.id, source, data: truncate(data) }), isError: false };
+  } catch (err) {
+    return { content: `Tool failed: ${(err as Error).message}`, isError: true };
+  }
+}
