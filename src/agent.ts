@@ -40,7 +40,7 @@ The verdict label must be exactly one of:
 - Worth watching: sound on the checks, but unproven or ordinary against peers.
 - Interesting but wait: mixed signals, too early, or important data missing.
 - High risk: serious red flags (live authorities, thin liquidity, heavy concentration, heavy selling).
-A live mint or freeze authority never gets "Strong early signals" or "Worth watching". Plain language, no hype. End with: "Not financial advice."`;
+A live mint, freeze or transfer-fee authority (Token-2022 transferFeeConfig in solana_mint_account extensions) never gets "Strong early signals" or "Worth watching". Plain language, no hype. End with: "Not financial advice."`;
 
 export interface MemoResult {
   memo: string;

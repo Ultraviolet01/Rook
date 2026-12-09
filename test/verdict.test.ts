@@ -33,7 +33,7 @@ describe("verdict", () => {
   });
   it("treats missing holder data as unknown and blocks positive verdicts", () => {
     const l = ledger(clean, "250000", false);
-    expect(summarizeChecks(runChecks(l))).toBe("3 of 4 checks passed · 1 unknown");
+    expect(summarizeChecks(runChecks(l))).toBe("4 of 5 checks passed · 1 unknown");
     expect(checkVerdict("**Verdict:** Worth watching.", l)[0].reason).toMatch(/unverified/);
     expect(checkVerdict("**Verdict:** Interesting but wait.", l)).toEqual([]);
   });
@@ -41,6 +41,20 @@ describe("verdict", () => {
     const l = new EvidenceLedger();
     l.add("onchain_top_holders", "u", { holders: [{ percentage: "30" }, { percentage: "8" }] });
     expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "warn", detail: "top 10 wallets hold 38%" });
+  });
+  it("fails a live transfer-fee authority and blocks positive verdicts (shape from a live Token-2022 mint)", () => {
+    const l = ledger(null);
+    l.add("solana_mint_account", "rpc", { mintAuthority: null, freezeAuthority: null, decimals: 6, supply: 1, extensions: [
+      { extension: "transferFeeConfig", state: { newerTransferFee: { transferFeeBasisPoints: 100 }, transferFeeConfigAuthority: "C4Ly47vCPNNyG24uMcAHhAWGCDyh7sAJAmKgRpj87Xfe" } },
+    ] });
+    expect(runChecks(l).find((c) => c.id === "transfer_fee")).toMatchObject({ status: "fail", detail: "transfer-fee authority is live (fee now 1%)" });
+    expect(checkVerdict("**Verdict:** Worth watching.", l)[0].reason).toMatch(/transfer-fee authority is live/);
+    expect(checkVerdict("**Verdict:** High risk.", l)).toEqual([]);
+  });
+  it("warns on a fixed fee nobody can change", () => {
+    const l = ledger(null);
+    l.add("solana_mint_account", "rpc", { mintAuthority: null, freezeAuthority: null, extensions: [{ extension: "transferFeeConfig", state: { newerTransferFee: { transferFeeBasisPoints: 50 }, transferFeeConfigAuthority: null } }] });
+    expect(runChecks(l).find((c) => c.id === "transfer_fee")).toMatchObject({ status: "warn", detail: "fixed 0.5% transfer fee, no one can change it" });
   });
   it("measures liquidity from pools (both sides), not the token-side reserve", () => {
     const l = ledger(clean, "37287");

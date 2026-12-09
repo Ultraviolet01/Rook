@@ -108,7 +108,7 @@ npm start -- bot --no-scout    # bot only: /check, /watch, /settings
 Commands: `/start`, `/check <mint>`, `/watch <mint>`, `/unwatch <mint>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/connect`, `/help`.
 
 - **Only gated memos are sent.** A memo the gate rejects is never broadcast; `/check` shows "memo held back" with the reasons instead.
-- **Checks count.** Every card shows e.g. "3 of 4 checks passed · 1 warning": mint authority, freeze authority, liquidity of at least $15k, and top 10 wallets holding at most 25%. A check that could not run is **unknown, never safe**, and blocks "Strong early signals" and "Worth watching".
+- **Checks count.** Every card shows e.g. "4 of 5 checks passed · 1 warning": mint authority revoked, freeze authority revoked, no live Token-2022 transfer-fee authority (someone who can change the fee on every transfer), liquidity of at least $15k (summed pool reserves), and top 10 wallets holding at most 25%. A live mint, freeze or transfer-fee authority blocks "Strong early signals" and "Worth watching". A check that could not run is **unknown, never safe**, and blocks "Strong early signals" and "Worth watching".
 - **No evidence ids in chat.** Ids can't be tapped in Telegram, so cards say "✓ Every figure matches its source" and a **Sources** button lists them.
 - **Alerts.** By default: Strong early signals and Worth watching for new tokens, and High risk for tokens you watch. At most 6 alerts an hour per chat, optional quiet hours, per-token mute.
 - **Liquidity drain.** Watched tokens are re-checked hourly; a fall of 30% or more since the last check sends an alert. Missing data is not reported as a drain.

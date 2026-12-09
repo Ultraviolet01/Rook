@@ -14,8 +14,11 @@ export function parseVerdict(memo: string): Verdict | null {
 /** Facts the gate needs, read from evidence the agent actually fetched. */
 export function securityFacts(ledger: EvidenceLedger) {
   const mint = ledger.all().filter((e) => e.tool === "solana_mint_account").at(-1)?.data as
-    | { mintAuthority: string | null; freezeAuthority: string | null }
+    | { mintAuthority: string | null; freezeAuthority: string | null; extensions?: { extension: string; state?: Record<string, any> }[] | null }
     | undefined;
+  // Token-2022 transfer fee: whoever holds transferFeeConfigAuthority can change the fee on every transfer.
+  const feeExt = mint?.extensions?.find((x) => x.extension === "transferFeeConfig")?.state;
+  const feeBps = feeExt ? Number(feeExt.newerTransferFee?.transferFeeBasisPoints ?? feeExt.olderTransferFee?.transferFeeBasisPoints ?? 0) : 0;
   const token = ledger.all().filter((e) => e.tool === "onchain_token").at(-1)?.data as { total_reserve_in_usd?: string | number } | undefined;
   // Pool liquidity (both sides), as DEX screens show it. CoinGecko's total_reserve_in_usd counts only the
   // token's own side, about half, so it is a fallback when the pools were not fetched.
@@ -26,6 +29,8 @@ export function securityFacts(ledger: EvidenceLedger) {
     verifiedOnChain: Boolean(mint),
     mintAuthorityLive: mint ? mint.mintAuthority !== null : null,
     freezeAuthorityLive: mint ? mint.freezeAuthority !== null : null,
+    transferFeeAuthorityLive: mint ? Boolean(feeExt?.transferFeeConfigAuthority) : null,
+    transferFeeBps: mint ? feeBps : null,
     liquidityUsd: Number.isFinite(reserve) ? reserve : null,
   };
 }
@@ -44,7 +49,7 @@ export function top10SharePct(ledger: EvidenceLedger): number | null {
 export type CheckStatus = "pass" | "warn" | "fail" | "unknown";
 export interface Check { id: string; label: string; status: CheckStatus; detail: string }
 
-/** The checklist shown with every verdict ("3 of 4 checks passed"). Unknown means unverified, never safe. */
+/** The checklist shown with every verdict ("4 of 5 checks passed"). Unknown means unverified, never safe. */
 export function runChecks(ledger: EvidenceLedger): Check[] {
   const f = securityFacts(ledger);
   const top10 = top10SharePct(ledger);
@@ -57,6 +62,19 @@ export function runChecks(ledger: EvidenceLedger): Check[] {
   return [
     auth(f.mintAuthorityLive, "mint"),
     auth(f.freezeAuthorityLive, "freeze"),
+    {
+      id: "transfer_fee",
+      label: "no live transfer-fee authority",
+      status: f.transferFeeAuthorityLive === null ? "unknown" : f.transferFeeAuthorityLive ? "fail" : f.transferFeeBps ? "warn" : "pass",
+      detail:
+        f.transferFeeAuthorityLive === null
+          ? "transfer fee not checked on-chain"
+          : f.transferFeeAuthorityLive
+            ? `transfer-fee authority is live (fee now ${(f.transferFeeBps ?? 0) / 100}%)`
+            : f.transferFeeBps
+              ? `fixed ${(f.transferFeeBps ?? 0) / 100}% transfer fee, no one can change it`
+              : "no transfer fee",
+    },
     {
       id: "liquidity",
       label: `liquidity at least $${MIN_LIQUIDITY.toLocaleString("en-US")}`,
@@ -88,8 +106,9 @@ export function checkVerdict(memo: string, ledger: EvidenceLedger): GroundingIss
   const f = securityFacts(ledger);
   const issues: GroundingIssue[] = [];
   if (!f.verifiedOnChain) issues.push({ line: 0, reason: "authorities were not verified with solana_mint_account" });
-  if ((f.mintAuthorityLive || f.freezeAuthorityLive) && (v === "Strong early signals" || v === "Worth watching")) {
-    issues.push({ line: 0, reason: `"${v}" is not allowed while the ${f.mintAuthorityLive ? "mint" : "freeze"} authority is live; use "Interesting but wait" or "High risk"` });
+  if ((f.mintAuthorityLive || f.freezeAuthorityLive || f.transferFeeAuthorityLive) && (v === "Strong early signals" || v === "Worth watching")) {
+    const which = f.mintAuthorityLive ? "mint" : f.freezeAuthorityLive ? "freeze" : "transfer-fee";
+    issues.push({ line: 0, reason: `"${v}" is not allowed while the ${which} authority is live; use "Interesting but wait" or "High risk"` });
   }
   const unknown = runChecks(ledger).filter((c) => c.status === "unknown");
   if (unknown.length && (v === "Strong early signals" || v === "Worth watching")) {
