@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS alerts (
   id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, mint TEXT NOT NULL, kind TEXT NOT NULL, sent_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_chat ON alerts (chat_id, sent_at);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS link_tokens (token TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_ins (
   nonce TEXT PRIMARY KEY, token TEXT NOT NULL, address TEXT NOT NULL, message TEXT NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0
@@ -251,6 +252,64 @@ export class Store {
     return this.db
       .prepare("SELECT mint, memo_dir, verdict, approved FROM research_runs WHERE memo_dir LIKE ? ORDER BY started_at DESC LIMIT 1")
       .get(`%${memoId}`) as never;
+  }
+
+  // ---- Web sessions (created by a wallet sign-in; only a hash of the cookie is stored) ----
+
+  createSession(tokenHash: string, chatId: number, expiresAt: string) {
+    this.db.prepare("INSERT INTO sessions (token_hash, chat_id, expires_at) VALUES (?, ?, ?)").run(tokenHash, chatId, expiresAt);
+  }
+
+  sessionChat(tokenHash: string, nowIso: string): number | null {
+    const r = this.db.prepare("SELECT chat_id, expires_at FROM sessions WHERE token_hash = ?").get(tokenHash) as { chat_id: number; expires_at: string } | undefined;
+    return r && r.expires_at >= nowIso ? Number(r.chat_id) : null;
+  }
+
+  deleteSession(tokenHash: string) {
+    this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+  }
+
+  // ---- Overview and analytics queries ----
+
+  /** Latest approved verdict per mint, for the given mints. */
+  latestVerdicts(mints: string[]): Map<string, { verdict: string; at: string }> {
+    const out = new Map<string, { verdict: string; at: string }>();
+    if (!mints.length) return out;
+    const q = this.db.prepare(
+      "SELECT verdict, started_at FROM research_runs WHERE mint = ? AND status = 'done' AND approved = 1 AND verdict IS NOT NULL ORDER BY started_at DESC LIMIT 1",
+    );
+    for (const m of mints) {
+      const r = q.get(m) as { verdict: string; started_at: string } | undefined;
+      if (r) out.set(m, { verdict: r.verdict, at: r.started_at });
+    }
+    return out;
+  }
+
+  recentAlerts(chatId: number, limit = 20): { mint: string; kind: string; sent_at: string; symbol: string | null }[] {
+    return this.db
+      .prepare("SELECT a.mint, a.kind, a.sent_at, t.symbol FROM alerts a LEFT JOIN tokens t ON t.mint = a.mint WHERE a.chat_id = ? ORDER BY a.sent_at DESC LIMIT ?")
+      .all(chatId, limit) as never;
+  }
+
+  recentRuns(limit = 20): { mint: string; symbol: string | null; trigger: string | null; started_at: string; status: string; verdict: string | null; approved: number | null; memo_dir: string | null }[] {
+    return this.db
+      .prepare(
+        "SELECT r.mint, t.symbol, r.trigger, r.started_at, r.status, r.verdict, r.approved, r.memo_dir FROM research_runs r LEFT JOIN tokens t ON t.mint = r.mint ORDER BY r.started_at DESC LIMIT ?",
+      )
+      .all(limit) as never;
+  }
+
+  /** What the scout did since a time: tokens seen, passed triage, researched, approved and held back. */
+  scoutStats(sinceIso: string) {
+    const one = (sql: string) => Number((this.db.prepare(sql).get(sinceIso) as { n: number }).n);
+    return {
+      tokensSeen: one("SELECT COUNT(DISTINCT mint) AS n FROM sightings WHERE seen_at >= ?"),
+      passedTriage: one("SELECT COUNT(DISTINCT mint) AS n FROM decisions WHERE at >= ? AND passed = 1"),
+      researched: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'done'"),
+      approved: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'done' AND approved = 1"),
+      heldBack: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'done' AND approved = 0"),
+      failed: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'failed'"),
+    };
   }
 
   close() {

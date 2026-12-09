@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { MemoResult } from "./agent.js";
 import { type ChatSettings, type Store } from "./store.js";
+import { renderPortfolio, type WalletAnalytics } from "./wallet.js";
 import { esc, type Keyboard, type TelegramApi, type TgCallback, type TgMessage, type TgUpdate } from "./telegram.js";
 import { runChecks, securityFacts, summarizeChecks, VERDICTS, type Check, type Verdict } from "./verdict.js";
 
@@ -126,6 +127,7 @@ export const HELP_TEXT = [
   "/watch &lt;mint&gt; · /unwatch &lt;mint&gt; · /watchlist",
   "/settings alert settings",
   "/quiet &lt;start&gt; &lt;end&gt; quiet hours in UTC, or /quiet off",
+  "/portfolio your linked wallet: value, 24h change, risk",
   "/connect link a wallet · /unlink remove it",
 ].join("\n");
 
@@ -140,6 +142,8 @@ export interface BotDeps {
   liquidity?: (mint: string) => Promise<number | null>;
   /** A wallet's balance of a token, read on-chain. */
   holding?: (owner: string, mint: string) => Promise<number>;
+  /** Wallet analytics for /portfolio. */
+  analyze?: (owner: string) => Promise<WalletAnalytics>;
   /** Base URL of the web app; when set, cards link to <base>/memo/<id> and /connect links to <base>/connect. */
   webUrl?: string;
   now?: () => number;
@@ -253,6 +257,8 @@ Rook only reads your public balances. /unlink removes it.`);
         return this.quiet(chat, args);
       case "/connect":
         return void (await api.send(chat, this.connectText(chat)));
+      case "/portfolio":
+        return this.portfolio(chat);
       case "/unlink":
         store.unlinkWallet(chat);
         return void (await api.send(chat, "Wallet unlinked. Rook no longer reads its balances."));
@@ -303,6 +309,22 @@ Rook only reads your public balances. /unlink removes it.`);
       await api.edit(chat, msgId, `I couldn't finish researching ${esc(short(mint))}: the data source didn't answer. Nothing is shown until it can be checked. Try again in a few minutes.`);
     } finally {
       this.inflight.delete(mint);
+    }
+  }
+
+  private async portfolio(chat: number) {
+    const { api, store } = this.d;
+    const wallet = store.wallet(chat);
+    if (!wallet) return void (await api.send(chat, "No wallet linked yet. Send /connect to link one; Rook only reads public balances."));
+    if (!this.d.analyze) return void (await api.send(chat, "Wallet analytics aren't available on this server."));
+    const msgId = await api.send(chat, "📊 Reading your wallet…");
+    try {
+      const a = await this.d.analyze(wallet);
+      const keyboard: Keyboard = this.base() ? [[{ text: "Open overview", url: `${this.base()}/overview` }]] : [];
+      await api.edit(chat, msgId, renderPortfolio(a, esc), keyboard.length ? { keyboard } : undefined);
+    } catch (e) {
+      this.log(`portfolio for ${chat} failed: ${(e as Error).message}`);
+      await api.edit(chat, msgId, "I couldn't read your wallet right now: Solana or CoinGecko didn't answer. Try again in a minute.");
     }
   }
 

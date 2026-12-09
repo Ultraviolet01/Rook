@@ -44,6 +44,14 @@ export class CoinGecko {
   onchainPoolTrades(pool: string) {
     return this.get(`/onchain/networks/solana/pools/${pool}/trades`);
   }
+  /** USD prices and 24h change for up to 30 Solana tokens in one call. */
+  tokenPrices(addresses: string[]) {
+    return this.get(`/onchain/simple/networks/solana/token_price/${addresses.join(",")}`, { include_24hr_price_change: "true" });
+  }
+  /** Name and symbol for up to 30 Solana tokens in one call. */
+  tokensMulti(addresses: string[]) {
+    return this.get(`/onchain/networks/solana/tokens/multi/${addresses.join(",")}`);
+  }
   newPools(page = 1) {
     return this.get("/onchain/networks/solana/new_pools", { include: "base_token,quote_token", page });
   }

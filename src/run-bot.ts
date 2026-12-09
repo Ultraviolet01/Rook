@@ -9,6 +9,8 @@ import { fetchCandidates } from "./feeds.js";
 import { memoHash, saveMemo } from "./report.js";
 import { SolanaRpc } from "./solana.js";
 import { createWeb } from "./web.js";
+import { cached } from "./overview.js";
+import { analyzeWallet } from "./wallet.js";
 import { runCycle, researchPrompt } from "./scout.js";
 import { Store } from "./store.js";
 import { TelegramClient, TelegramError } from "./telegram.js";
@@ -77,6 +79,9 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
     return card;
   };
 
+  // Wallet analytics are cached for a minute: they price the whole wallet.
+  const analyze = cached(60_000, (owner) => analyzeWallet(owner, { rpc, cg, verdicts: (m) => store.latestVerdicts(m) }));
+
   const bot = new Bot({
     api,
     store,
@@ -84,6 +89,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
     log,
     research: (mint, onStep) => research(mint, mint, onStep),
     holding: (owner, mint) => rpc.holding(owner, mint),
+    analyze: (owner) => analyze(owner),
     liquidity: async (mint) => {
       // Same measure as the memo: summed pool liquidity, so the drain baseline and the card agree.
       const r = await cg.onchainTokenPools(mint);
@@ -140,6 +146,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
       botUrl: process.env.ROOK_BOT_URL || undefined,
       onWalletLinked: (chat, address) => bot.walletLinked(chat, address),
       verifyAnchor,
+      analyze: (owner) => analyze(owner),
     }).listen(port, () => log(`web app on :${port} (public URL ${webUrl})`));
   } else {
     log("ROOK_WEB_URL is empty: wallet connect and memo pages are off");

@@ -1,5 +1,9 @@
 import { getJson, type FetchLike } from "./http.js";
 
+export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+export const WSOL_MINT = "So11111111111111111111111111111111111111112";
+
 /** Minimal Solana JSON-RPC reads, used to verify CoinGecko's security fields straight from chain. */
 export class SolanaRpc {
   constructor(public url: string, private f: FetchLike = fetch) {}
@@ -54,6 +58,28 @@ export class SolanaRpc {
       value: { account: { data: { parsed?: { info?: { tokenAmount?: { uiAmount: number | null } } } } } }[];
     };
     return r.value.reduce((s, a) => s + (a.account.data.parsed?.info?.tokenAmount?.uiAmount ?? 0), 0);
+  }
+
+  /** SOL balance of a wallet, in SOL. */
+  async solBalance(owner: string): Promise<number> {
+    const r = (await this.call("getBalance", [owner])) as { value: number };
+    return r.value / 1e9;
+  }
+
+  /** Every token a wallet holds (both token programs), summed per mint. Zero balances are dropped. */
+  async walletTokens(owner: string): Promise<{ mint: string; amount: number }[]> {
+    const byMint = new Map<string, number>();
+    for (const programId of [TOKEN_PROGRAM, TOKEN_2022_PROGRAM]) {
+      const r = (await this.call("getTokenAccountsByOwner", [owner, { programId }, { encoding: "jsonParsed" }])) as {
+        value: { account: { data: { parsed?: { info?: { mint?: string; tokenAmount?: { uiAmount: number | null } } } } } }[];
+      };
+      for (const a of r.value) {
+        const info = a.account.data.parsed?.info;
+        const amt = info?.tokenAmount?.uiAmount ?? 0;
+        if (info?.mint && amt > 0) byMint.set(info.mint, (byMint.get(info.mint) ?? 0) + amt);
+      }
+    }
+    return [...byMint].map(([mint, amount]) => ({ mint, amount }));
   }
 
   /** Top 20 token accounts and their share of supply. */

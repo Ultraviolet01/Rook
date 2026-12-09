@@ -105,7 +105,7 @@ npm start -- bot               # bot + scout: approved memos are sent to subscri
 npm start -- bot --no-scout    # bot only: /check, /watch, /settings
 ```
 
-Commands: `/start`, `/check <mint>`, `/watch <mint>`, `/unwatch <mint>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/connect`, `/help`.
+Commands: `/start`, `/check <mint>`, `/watch <mint>`, `/unwatch <mint>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/connect`, `/portfolio`, `/unlink`, `/help`.
 
 - **Only gated memos are sent.** A memo the gate rejects is never broadcast; `/check` shows "memo held back" with the reasons instead.
 - **Checks count.** Every card shows e.g. "4 of 5 checks passed · 1 warning": mint authority revoked, freeze authority revoked, no live Token-2022 transfer-fee authority (someone who can change the fee on every transfer), liquidity of at least $15k (summed pool reserves), and top 10 wallets holding at most 25%. A live mint, freeze or transfer-fee authority blocks "Strong early signals" and "Worth watching". A check that could not run is **unknown, never safe**, and blocks "Strong early signals" and "Worth watching".
@@ -124,6 +124,15 @@ Set `ROOK_WEB_URL` (and `PORT`) and `rook bot` also serves a small web app:
 - **Holdings.** With a wallet linked, alerts and `/check` cards show "You hold N (x% of supply)", read with `getTokenAccountsByOwner`. A High risk verdict on a token you hold is sent even if you never watched it.
 - **`/memo/<id>`** renders the saved memo with its sources table; evidence ids link to their rows.
 - **`/proof/<id>`** recomputes the memo's SHA-256 and checks the anchoring transaction on Solana. The headline states the result of that check: unchanged, mismatch, chain unreachable, or not anchored.
+
+**Wallet analytics.** For a linked wallet, `/portfolio` in Telegram and the web overview show:
+
+- total value and 24h change (from each token's own 24h price change), SOL included;
+- every priced holding with value, share of portfolio, 24h change and Rook's latest approved verdict;
+- concentration (largest holding, top 3) and risk exposure: the share in tokens rated High risk and the share Rook hasn't researched;
+- tokens CoinGecko has no price for (often spam or dust) are counted, never valued. Balances come from Solana (`getBalance`, `getTokenAccountsByOwner` for both token programs); prices from CoinGecko's batch `onchain/simple/.../token_price` (30 tokens per call, up to 600 per wallet). Results are cached for a minute.
+
+**Overview.** Signing in with the wallet also opens a 30-day web session (an HttpOnly cookie; only its SHA-256 is stored). `GET /api/overview` returns everything a home screen needs as JSON: wallet analytics, watchlist, recent alerts, recent memos (held-back ones marked), the scout's last 24 hours (tokens seen, passed triage, researched, approved, held back) and alert settings. `/overview` renders it in a placeholder layout; `POST /api/logout` ends the session.
 
 **Anchoring every alert.** When the anchor keypair exists (`rook keygen`, then fund it on devnet), every approved memo is anchored before it is sent, and its card says "fingerprint recorded on Solana". If anchoring fails the memo is still sent, without that line.
 
@@ -155,7 +164,9 @@ src/verdict.ts     verdict gate and the checks list
 src/bot.ts         Telegram bot: commands, memo cards, alerts, drain checks
 src/telegram.ts    minimal Telegram Bot API client
 src/run-bot.ts     runs the bot with the scout, watchlist checks, anchoring and web app
-src/web.ts         web app: wallet sign-in, memo and proof pages
+src/web.ts         web app: wallet sign-in, overview, memo and proof pages
+src/wallet.ts      wallet analytics (value, 24h change, concentration, risk exposure)
+src/overview.ts    overview data for /api/overview
 src/siws.ts        Sign in with Solana message and Ed25519 signature check
 src/markdown.ts    safe Markdown rendering for memo pages
 src/cli.ts         command line
