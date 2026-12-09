@@ -84,7 +84,7 @@ npm run typecheck
 
 ## Design notes
 
-- Model: Claude Opus 5.5 with adaptive thinking and server-side refusal fallback, run in a self-hosted tool loop (`src/agent.ts`) so judges can run it locally from this README.
+- Model: Claude Haiku 5.5 by default, with adaptive thinking, in a self-hosted tool loop (`src/agent.ts`) so judges can run it locally from this README. Set `ROOK_MODEL` to use another model (Sonnet and Opus also get server-side refusal fallback).
 - Tool inputs are validated with Zod before any request; Solana addresses must be base58.
 - API errors come back to the agent as tool errors, so it records a data gap and carries on instead of guessing.
 - `calculate` accepts arithmetic only, and only with evidence ids that exist.

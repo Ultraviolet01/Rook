@@ -31,7 +31,8 @@ describe("investigate", () => {
     const r = await investigate(MINT, loadConfig({}), { client, deps: deps() });
     expect(r.issues).toEqual([]);
     expect(r.toolCalls).toBe(1);
-    expect(requests[0]).toMatchObject({ model: "claude-opus-5-5", thinking: { type: "adaptive" }, fallbacks: "default" });
+    expect(requests[0]).toMatchObject({ model: "claude-haiku-5-5", thinking: { type: "adaptive" } });
+    expect(requests[0].fallbacks).toBeUndefined();
     const toolResult = requests[1].messages[2].content[0];
     expect(toolResult).toMatchObject({ type: "tool_result", tool_use_id: "t1", is_error: false });
     expect(renderReport(MINT, r)).toMatch(/Grounding check: passed[\s\S]*CoinGecko/);
@@ -47,6 +48,12 @@ describe("investigate", () => {
     expect(requests[2].messages.at(-1).content).toMatch(/\$90M/);
     expect(r.issues).toEqual([]);
     expect(r.memo).toContain("$48.2M");
+  });
+
+  it("adds the refusal fallback for non-Haiku models", async () => {
+    const { client, requests } = scripted([msg([{ type: "text", text: "No figures." }])]);
+    await investigate(MINT, loadConfig({ ROOK_MODEL: "claude-opus-5-5" }), { client, deps: deps() });
+    expect(requests[0]).toMatchObject({ model: "claude-opus-5-5", fallbacks: "default" });
   });
 
   it("stops on a refusal", async () => {

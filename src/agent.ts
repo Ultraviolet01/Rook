@@ -57,13 +57,16 @@ export async function investigate(target: string, cfg: Config, opts: RunOptions 
   let model = cfg.model;
 
   for (let turn = 0; turn < maxTurns; turn++) {
+    // Haiku has no server-side refusal fallback; larger models get one.
+    const fallback = cfg.model.includes("haiku")
+      ? {}
+      : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const };
     const response = await client.beta.messages.create({
       model: cfg.model,
       max_tokens: 16000,
       thinking: { type: "adaptive" },
       output_config: { effort: "high" },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallback,
       system: SYSTEM,
       tools: toolDefinitions,
       messages,

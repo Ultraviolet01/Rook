@@ -20,6 +20,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     solanaRpc: env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com",
     anchorRpc: env.ANCHOR_RPC_URL ?? "https://api.devnet.solana.com",
     anchorKeypairPath: env.ANCHOR_KEYPAIR_PATH ?? "./anchor.keypair.json",
-    model: env.ROOK_MODEL ?? "claude-opus-5-5",
+    model: env.ROOK_MODEL ?? "claude-haiku-5-5",
   };
 }
