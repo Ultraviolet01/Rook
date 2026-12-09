@@ -42,3 +42,21 @@ describe("checkGrounding", () => {
     expect(checkGrounding("# Token 2026 memo\n## Sources\n| E1 | 123456 |", ledger())).toEqual([]);
   });
 });
+
+describe("grounding: rules and units seen in live runs", () => {
+  it("does not treat Rook's own thresholds as data claims", async () => {
+    const { checkGrounding } = await import("../src/grounding.js");
+    const { EvidenceLedger } = await import("../src/evidence.js");
+    const l = new EvidenceLedger();
+    l.add("onchain_token_pools", "u", [{ reserve_usd: "41000" }]);
+    expect(checkGrounding("Liquidity is $41,000 [E1], below the $50,000 needed for Strong early signals.", l)).toEqual([]);
+    expect(checkGrounding("Liquidity is $41,000 [E1] and volume $60,000 [E1].", l)).toHaveLength(1);
+  });
+  it("matches a percent stored as basis points", async () => {
+    const { checkGrounding } = await import("../src/grounding.js");
+    const { EvidenceLedger } = await import("../src/evidence.js");
+    const l = new EvidenceLedger();
+    l.add("solana_mint_account", "rpc", { extensions: [{ transferFeeBasisPoints: 100 }] });
+    expect(checkGrounding("A 1% fee applies to every transfer [E1].", l)).toEqual([]);
+  });
+});

@@ -1,4 +1,13 @@
 import type { EvidenceLedger } from "./evidence.js";
+import { MAX_TOP10_SHARE_PCT, MIN_LIQUIDITY, MIN_LIQUIDITY_FOR_STRONG } from "./verdict.js";
+
+/** Rook's own published thresholds. Quoting a rule ("needs $50,000") is not a data claim. */
+const RULE_FIGURES = [
+  { value: MIN_LIQUIDITY_FOR_STRONG, isPercent: false },
+  { value: MIN_LIQUIDITY, isPercent: false },
+  { value: MAX_TOP10_SHARE_PCT, isPercent: true },
+];
+export const isRuleFigure = (f: Figure) => RULE_FIGURES.some((r) => r.value === f.value && r.isPercent === f.isPercent && (f.isPercent || f.text.includes("$")));
 
 /**
  * Grounding check. Every figure in the memo must sit in a line that cites evidence
@@ -64,10 +73,12 @@ export function numbersIn(data: unknown, acc: number[] = []): number[] {
 }
 
 export function matches(fig: Figure, candidates: number[]): boolean {
-  const variants = fig.isPercent ? [fig.value, fig.value / 100] : [fig.value];
+  // A percent may be stored as a percent, a fraction, or basis points (Token-2022 fees: 100 = 1%).
+  const variants = fig.isPercent ? [fig.value, fig.value / 100, fig.value * 100] : [fig.value];
+  const scale = [1, 1 / 100, 100];
   return candidates.some((c) =>
     variants.some((v, i) => {
-      const tol = i === 1 ? fig.tolerance / 100 : fig.tolerance;
+      const tol = fig.tolerance * scale[i];
       // Allow the sign to be dropped in prose ("down 12%") and a 0.5% relative slack.
       return Math.abs(Math.abs(c) - Math.abs(v)) <= tol + Math.abs(v) * 0.005;
     }),
@@ -87,12 +98,15 @@ export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingI
     const ids = [...line.matchAll(/E\d+/g)].map((m) => m[0]).filter((id, j, a) => a.indexOf(id) === j && /\[[^\]]*$/.test(line.slice(0, line.indexOf(id) + 1)));
     for (const id of ids) if (!ledger.get(id)) issues.push({ line: i + 1, reason: `cites ${id}, which does not exist` });
     if (!figures.length) return;
+    const claims = figures.filter((f) => !isRuleFigure(f));
+    if (!claims.length) return;
     if (!ids.length) {
-      issues.push({ line: i + 1, figure: figures[0].text, reason: "figure with no citation" });
+      issues.push({ line: i + 1, figure: claims[0].text, reason: "figure with no citation" });
       return;
     }
     const pool = ids.flatMap((id) => (ledger.get(id) ? numbersIn(ledger.get(id)!.data) : []));
     for (const f of figures) {
+      if (isRuleFigure(f)) continue;
       if (!matches(f, pool)) issues.push({ line: i + 1, figure: f.text, reason: `not found in cited evidence ${ids.join(", ")}` });
     }
   });

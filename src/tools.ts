@@ -121,7 +121,7 @@ export const TOOLS = [
     name: "coingecko_price_history",
     description: "Daily USD price and volume history for a listed coin (CoinGecko id), downsampled to ~30 points.",
     schema: z.object({ id: z.string().min(1).max(100), days: z.number().int().min(1).max(365) }),
-    jsonSchema: { type: "object", properties: { id: { type: "string" }, days: { type: "integer", minimum: 1, maximum: 365 } }, required: ["id", "days"], additionalProperties: false },
+    jsonSchema: { type: "object", properties: { id: { type: "string" }, days: { type: "integer", description: "Number of days, 1 to 365" } }, required: ["id", "days"], additionalProperties: false },
     run: async ({ id, days }, d) => { const r = await d.cg.coinMarketChart(id, days); return { source: r.url, data: slimChart(r.data) }; },
   }),
   def({

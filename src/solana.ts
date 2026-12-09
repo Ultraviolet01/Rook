@@ -4,7 +4,19 @@ import { getJson, type FetchLike } from "./http.js";
 export class SolanaRpc {
   constructor(public url: string, private f: FetchLike = fetch) {}
 
-  async call(method: string, params: unknown[]): Promise<unknown> {
+  /** JSON-RPC call; retries rate limits (HTTP 429 or "Too many requests") with backoff, up to 3 tries. */
+  async call(method: string, params: unknown[], tries = 3, delayMs = 800): Promise<unknown> {
+    for (let i = 1; ; i++) {
+      try {
+        return await this.once(method, params);
+      } catch (e) {
+        if (i >= tries || !/429|too many requests/i.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, delayMs * 2 ** (i - 1)));
+      }
+    }
+  }
+
+  private async once(method: string, params: unknown[]): Promise<unknown> {
     const res = await this.f(this.url, {
       method: "POST",
       headers: { "content-type": "application/json" },
