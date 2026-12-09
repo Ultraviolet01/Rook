@@ -62,7 +62,7 @@ describe("runCycle", () => {
       store,
       now: () => t,
       fetch: async () => ({ candidates: cands(), errors: [] }),
-      research: async (c: { mint: string }) => { researched.push(c.mint); return { verdict: "Worth watching", memoDir: "m", issues: 0 }; },
+      research: async (c: { mint: string }) => { researched.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: "m", issues: 0 }; },
     };
     const r1 = await runCycle(deps);
     expect(researched.sort()).toEqual([MINT_A, MINT_C].sort());

@@ -12,9 +12,14 @@ export function renderReport(target: string, r: MemoResult): string {
   const grounding = r.issues.length
     ? `**Grounding check: ${r.issues.length} unverified figure(s).**\n\n${r.issues.map((i) => `- line ${i.line}${i.figure ? ` \`${i.figure}\`` : ""}: ${i.reason}`).join("\n")}`
     : "**Grounding check: passed.** Every figure matches the evidence it cites.";
+  const g = r.gate.approved
+    ? `**Gate: approved** (${r.gate.verdict}).`
+    : `**Gate: not approved.** ${r.gate.reasons.join("; ")}.`;
   return `${r.memo}
 
 ---
+
+${g}
 
 ${grounding}
 
@@ -44,10 +49,4 @@ export function saveMemo(target: string, r: MemoResult, outRoot = "memos") {
   writeFileSync(join(dir, "memo.md"), report);
   writeFileSync(join(dir, "evidence.json"), evidence);
   return { dir, report, evidence };
-}
-
-/** The verdict line the agent writes, e.g. "**Verdict:** High risk. ..." -> "High risk". */
-export function extractVerdict(memo: string): string | null {
-  const m = memo.match(/\*\*Verdict:\*\*\s*([^.\n]+)/i);
-  return m ? m[1].trim() : null;
 }

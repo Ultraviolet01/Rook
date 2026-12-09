@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS decisions (
 );
 CREATE TABLE IF NOT EXISTS research_runs (
   id INTEGER PRIMARY KEY, mint TEXT NOT NULL, trigger TEXT, started_at TEXT NOT NULL, finished_at TEXT,
-  status TEXT NOT NULL, verdict TEXT, memo_dir TEXT, issues INTEGER, error TEXT
+  status TEXT NOT NULL, verdict TEXT, memo_dir TEXT, issues INTEGER, error TEXT,
+  approved INTEGER, gate_reasons TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_runs_mint ON research_runs (mint, started_at);
 CREATE INDEX IF NOT EXISTS idx_sightings_mint ON sightings (mint, seen_at);
@@ -35,6 +36,9 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SCHEMA);
+    // Databases created before the gate existed get its columns added.
+    const cols = (this.db.prepare("PRAGMA table_info(research_runs)").all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes("approved")) this.db.exec("ALTER TABLE research_runs ADD COLUMN approved INTEGER; ALTER TABLE research_runs ADD COLUMN gate_reasons TEXT;");
   }
 
   recordSighting(c: Candidate, at: string) {
@@ -57,10 +61,15 @@ export class Store {
     return Number(r.lastInsertRowid);
   }
 
-  finishRun(id: number, at: string, f: { status: "done" | "failed"; verdict?: string | null; memoDir?: string; issues?: number; error?: string }) {
+  finishRun(
+    id: number,
+    at: string,
+    f: { status: "done" | "failed"; verdict?: string | null; approved?: boolean; gateReasons?: string[]; memoDir?: string; issues?: number; error?: string },
+  ) {
     this.db
-      .prepare("UPDATE research_runs SET finished_at = ?, status = ?, verdict = ?, memo_dir = ?, issues = ?, error = ? WHERE id = ?")
-      .run(at, f.status, f.verdict ?? null, f.memoDir ?? null, f.issues ?? null, f.error ?? null, id);
+      .prepare("UPDATE research_runs SET finished_at = ?, status = ?, verdict = ?, memo_dir = ?, issues = ?, error = ?, approved = ?, gate_reasons = ? WHERE id = ?")
+      .run(at, f.status, f.verdict ?? null, f.memoDir ?? null, f.issues ?? null, f.error ?? null,
+        f.approved === undefined ? null : f.approved ? 1 : 0, f.gateReasons ? JSON.stringify(f.gateReasons) : null, id);
   }
 
   /** Hours since the latest research run for this mint (any status but failed), or null. */

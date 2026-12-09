@@ -2,23 +2,31 @@ import { investigate } from "./agent.js";
 import { CoinGecko } from "./coingecko.js";
 import type { Config } from "./config.js";
 import { fetchCandidates, type Candidate } from "./feeds.js";
-import { extractVerdict, saveMemo } from "./report.js";
+import { saveMemo } from "./report.js";
 import { Store } from "./store.js";
 import { DEFAULT_RULES, triage, type Decision, type TriageRules } from "./triage.js";
 
 export interface CycleDeps {
   store: Store;
   fetch: () => Promise<{ candidates: Candidate[]; errors: string[] }>;
-  research?: (c: Candidate, d: Decision) => Promise<{ verdict: string | null; memoDir: string; issues: number }>;
+  research?: (c: Candidate, d: Decision) => Promise<ResearchOutcome>;
   rules?: TriageRules;
   now?: () => number;
   log?: (line: string) => void;
 }
 
+export interface ResearchOutcome {
+  verdict: string | null;
+  approved: boolean;
+  gateReasons: string[];
+  memoDir: string;
+  issues: number;
+}
+
 export interface CycleResult {
   decisions: Decision[];
   errors: string[];
-  researched: { mint: string; verdict: string | null; memoDir?: string; error?: string }[];
+  researched: { mint: string; verdict: string | null; approved: boolean; memoDir?: string; error?: string }[];
 }
 
 /** One watch → triage → (research) cycle. Every sighting and decision is stored with its reasons. */
@@ -47,12 +55,12 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
         log(`researching ${c.symbol} (${c.mint}) · ${dec.trigger}`);
         const r = await d.research(c, dec);
         d.store.finishRun(runId, new Date(now()).toISOString(), { status: "done", ...r });
-        researched.push({ mint: c.mint, verdict: r.verdict, memoDir: r.memoDir });
-        log(`  → ${r.verdict ?? "no verdict"} · ${r.issues} unverified figure(s) · ${r.memoDir}`);
+        researched.push({ mint: c.mint, verdict: r.verdict, approved: r.approved, memoDir: r.memoDir });
+        log(`  → ${r.verdict ?? "no verdict"} · ${r.approved ? "gate approved" : `gate rejected: ${r.gateReasons.join("; ")}`} · ${r.memoDir}`);
       } catch (e) {
         const msg = (e as Error).message;
         d.store.finishRun(runId, new Date(now()).toISOString(), { status: "failed", error: msg });
-        researched.push({ mint: c.mint, verdict: null, error: msg });
+        researched.push({ mint: c.mint, verdict: null, approved: false, error: msg });
         log(`  ✗ research failed: ${msg}`);
       }
     }
@@ -90,7 +98,7 @@ export async function runScout(cfg: Config, opts: { once: boolean; research: boo
       ? async (c, d) => {
           const r = await investigate(researchPrompt(c, d), cfg);
           const { dir } = saveMemo(c.mint, r);
-          return { verdict: extractVerdict(r.memo), memoDir: dir, issues: r.issues.length };
+          return { verdict: r.gate.verdict, approved: r.gate.approved, gateReasons: r.gate.reasons, memoDir: dir, issues: r.issues.length };
         }
       : undefined,
   };

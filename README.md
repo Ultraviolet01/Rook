@@ -23,7 +23,8 @@ Agents that talk about tokens make numbers up. Rook is built so that it can't do
 2. **Citations required.** The agent must end every line that states a figure with the ids it used.
 3. **Derived numbers are tools too.** Ratios and percentages go through a `calculate` tool, so they're in the ledger as well.
 4. **Grounding check.** Rook parses every figure in the memo (`$1.23B`, `41.3%`, `48.2M`) and checks it against the numbers in the evidence it cites, allowing only the rounding its display precision implies. If anything fails, the agent gets one repair pass with the exact failing lines. Any figure still unverified is printed at the bottom of the memo.
-5. **On-chain receipt (optional).** `--anchor` writes `rook:v1:<sha256 of memo + evidence>` to Solana with the Memo program. `rook verify <dir>` recomputes the hash and checks it against the transaction.
+5. **Verdict gate.** The memo must end in one of four labels: *Strong early signals*, *Worth watching*, *Interesting but wait* or *High risk*. Code enforces hard rules from the fetched evidence: authorities must be verified on Solana; a live mint or freeze authority can never be rated *Strong early signals* or *Worth watching*; *Strong early signals* needs at least $50,000 of verified liquidity. A memo is approved only if it is grounded and passes every rule (`src/verdict.ts`).
+6. **On-chain receipt (optional).** `--anchor` writes `rook:v1:<sha256 of memo + evidence>` to Solana with the Memo program. `rook verify <dir>` recomputes the hash and checks it against the transaction.
 
 ## How the CoinGecko API is used
 
@@ -40,6 +41,9 @@ CoinGecko is Rook's main data source. Its tools are:
 | `onchain_top_holders` | `/onchain/networks/solana/tokens/{address}/top_holders` | Holder concentration (Analyst plan) |
 | `onchain_pool_ohlcv` | `/onchain/networks/solana/pools/{pool}/ohlcv/day` | 30-day candles for the main pool |
 | `onchain_pool_trades` | `/onchain/networks/solana/pools/{pool}/trades` | Recent buy/sell pressure |
+| `technical_signals` | `/onchain/networks/solana/pools/{pool}/ohlcv/{day,hour}` | Trend, volatility, drawdown, volume trend, computed in code (`src/signals.ts`) |
+| `find_categories` | `/coins/categories/list` | Find the token's narrative category |
+| `category_comparables` | `/coins/categories` + `/coins/markets?category=` | Category momentum and the top 10 peers to compare against |
 
 The API key is sent as a header, so it never appears in the cited source URLs or in saved evidence. Every memo ends with "Price and market data provided by CoinGecko".
 

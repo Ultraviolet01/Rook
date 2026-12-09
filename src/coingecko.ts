@@ -53,4 +53,10 @@ export class CoinGecko {
   categories() {
     return this.get("/coins/categories");
   }
+  categoriesList() {
+    return this.get("/coins/categories/list");
+  }
+  marketsByCategory(category: string, perPage = 10) {
+    return this.get("/coins/markets", { vs_currency: "usd", category, order: "market_cap_desc", per_page: perPage, page: 1, price_change_percentage: "24h,7d" });
+  }
 }

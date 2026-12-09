@@ -3,6 +3,7 @@ import type { Config } from "./config.js";
 import { CoinGecko } from "./coingecko.js";
 import { EvidenceLedger } from "./evidence.js";
 import { checkGrounding, type GroundingIssue } from "./grounding.js";
+import { checkVerdict, gate, type GateResult } from "./verdict.js";
 import { SolanaRpc } from "./solana.js";
 import { runTool, toolDefinitions, type ToolDeps } from "./tools.js";
 
@@ -12,6 +13,8 @@ How you work:
 - Gather data with your tools before writing. For a mint address, start with onchain_token, onchain_token_info, onchain_token_pools and solana_mint_account. For a name or ticker, find it with coingecko_search, then use coingecko_coin to get its Solana mint.
 - Verify security fields on-chain: compare CoinGecko's mint/freeze authority with solana_mint_account and say whether they agree.
 - Check concentration (onchain_top_holders, or solana_largest_accounts if that fails) and recent sell pressure (onchain_pool_trades on the top pool).
+- Run technical_signals on the top pool for trend, volatility, drawdown and volume trend.
+- Place the token in its narrative: find_categories, then category_comparables, and compare its valuation, volume and momentum with its peers.
 - If a tool fails, note the gap and continue with what you have. Never estimate a number you did not fetch.
 - Use calculate for every derived figure (ratios, percentages, differences).
 
@@ -19,19 +22,29 @@ Every tool result carries an evidence_id. In the memo, every line that states a 
 
 Write the memo in Markdown with these sections:
 # <Token name> (<SYMBOL>): due-diligence memo
-**Verdict:** Low, Medium or High risk, and one sentence on why.
+**Verdict:** <one label>. <one sentence on why>
 ## Market
 ## Liquidity
 ## Holders and concentration
 ## Contract and authorities
+## Technical signals
+## Narrative and comparables
 ## Red flags
 ## Data gaps
-Keep it under 350 words. Plain language, no hype. End with: "Not financial advice."`;
+Keep it under 450 words.
+
+The verdict label must be exactly one of:
+- Strong early signals: authorities renounced and verified on-chain, liquidity of at least $50,000, broad buying, and the data supports it.
+- Worth watching: sound on the checks, but unproven or ordinary against peers.
+- Interesting but wait: mixed signals, too early, or important data missing.
+- High risk: serious red flags (live authorities, thin liquidity, heavy concentration, heavy selling).
+A live mint or freeze authority never gets "Strong early signals" or "Worth watching". Plain language, no hype. End with: "Not financial advice."`;
 
 export interface MemoResult {
   memo: string;
   ledger: EvidenceLedger;
   issues: GroundingIssue[];
+  gate: GateResult;
   model: string;
   toolCalls: number;
 }
@@ -98,19 +111,20 @@ export async function investigate(target: string, cfg: Config, opts: RunOptions 
       .join("")
       .trim();
     const issues = checkGrounding(memo, ledger);
+    const ruleIssues = checkVerdict(memo, ledger);
 
-    // One repair pass: show the model exactly which figures failed the check.
-    if (issues.length && repairs < 1) {
+    // One repair pass: show the model exactly which figures and rules failed.
+    if ((issues.length || ruleIssues.length) && repairs < 1) {
       repairs++;
-      opts.onEvent?.({ type: "repair", issues: issues.length });
-      const list = issues.map((i) => `- line ${i.line}${i.figure ? ` (${i.figure})` : ""}: ${i.reason}`).join("\n");
+      opts.onEvent?.({ type: "repair", issues: issues.length + ruleIssues.length });
+      const list = [...issues, ...ruleIssues].map((i) => `- ${i.line ? `line ${i.line}` : "verdict"}${i.figure ? ` (${i.figure})` : ""}: ${i.reason}`).join("\n");
       messages.push({
         role: "user",
-        content: `The grounding check failed on these lines:\n${list}\n\nRewrite the full memo. Fix each figure so it matches the evidence it cites, cite the right evidence, use calculate for derived numbers, or remove the figure.`,
+        content: `The review failed on these points:\n${list}\n\nFetch anything missing, then rewrite the full memo. Fix each figure so it matches the evidence it cites, use calculate for derived numbers or remove the figure, and choose a verdict the rules allow.`,
       });
       continue;
     }
-    return { memo, ledger, issues, model, toolCalls };
+    return { memo, ledger, issues, gate: gate(memo, ledger, issues), model, toolCalls };
   }
   throw new Error(`Stopped after ${maxTurns} turns without a memo.`);
 }

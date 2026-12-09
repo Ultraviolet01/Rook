@@ -4,6 +4,7 @@ import type { CoinGecko } from "./coingecko.js";
 import type { EvidenceLedger } from "./evidence.js";
 import type { SolanaRpc } from "./solana.js";
 import { round } from "./solana.js";
+import { computeSignals, type Candle } from "./signals.js";
 
 const MAX_RESULT_CHARS = 14_000;
 const solAddress = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, "not a base58 Solana address");
@@ -162,6 +163,57 @@ export const TOOLS = [
       return {
         source: r.url,
         data: { columns: ["date", "open", "high", "low", "close", "volume_usd"], rows: list.map(([t, ...rest]) => [new Date(t * 1000).toISOString().slice(0, 10), ...rest]) },
+      };
+    },
+  }),
+  def({
+    name: "technical_signals",
+    description: "Technical signals computed in code from a pool's candles: trend vs 7/20-bar averages, change over 1/7/all bars, distance from high and low, volatility, max drawdown and volume trend. Uses daily candles, or hourly ones when the pool is under a week old. Cite these instead of reading charts yourself.",
+    schema: z.object({ pool: solAddress }),
+    jsonSchema: poolInput,
+    run: async ({ pool }, d) => {
+      let r = await d.cg.onchainPoolOhlcv(pool, "day", 30);
+      let tf: "day" | "hour" = "day";
+      let list: Candle[] = (r.data as any)?.data?.attributes?.ohlcv_list ?? [];
+      if (list.length < 7) {
+        r = await d.cg.onchainPoolOhlcv(pool, "hour", 72);
+        tf = "hour";
+        list = (r.data as any)?.data?.attributes?.ohlcv_list ?? [];
+      }
+      const s = computeSignals(list, tf);
+      if (!s) throw new Error("not enough candles to compute signals");
+      return { source: r.url, data: s };
+    },
+  }),
+  def({
+    name: "find_categories",
+    description: "Find CoinGecko category ids matching a word (e.g. 'meme', 'ai', 'depin', 'solana'). Use the token's description, name or listed categories to choose the query.",
+    schema: z.object({ query: z.string().min(2).max(40) }),
+    jsonSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+    run: async ({ query }, d) => {
+      const r = await d.cg.categoriesList();
+      const q = query.toLowerCase();
+      const hits = ((r.data as any[]) ?? []).filter((c) => `${c.category_id} ${c.name}`.toLowerCase().includes(q)).slice(0, 15);
+      return { source: r.url, data: { query, matches: hits.map((c) => ({ id: c.category_id, name: c.name })) } };
+    },
+  }),
+  def({
+    name: "category_comparables",
+    description: "Narrative context and comparables for a CoinGecko category id: the category's market cap, 24h change and volume, plus its top 10 coins by market cap with price, market cap, volume and 24h/7d change.",
+    schema: z.object({ category_id: z.string().min(1).max(100) }),
+    jsonSchema: { type: "object", properties: { category_id: { type: "string", description: "From find_categories, e.g. 'solana-meme-coins'" } }, required: ["category_id"], additionalProperties: false },
+    run: async ({ category_id }, d) => {
+      const [cats, mk] = await Promise.all([d.cg.categories(), d.cg.marketsByCategory(category_id, 10)]);
+      const cat = ((cats.data as any[]) ?? []).find((c) => c.id === category_id);
+      return {
+        source: `${mk.url} + ${cats.url}`,
+        data: {
+          category: cat ? { id: cat.id, name: cat.name, market_cap_usd: cat.market_cap, market_cap_change_pct_24h: cat.market_cap_change_24h, volume_usd_24h: cat.volume_24h } : { id: category_id, note: "category stats not found" },
+          comparables: ((mk.data as any[]) ?? []).map((c) => ({
+            id: c.id, symbol: c.symbol, name: c.name, price_usd: c.current_price, market_cap_usd: c.market_cap, fdv_usd: c.fully_diluted_valuation,
+            volume_usd_24h: c.total_volume, change_pct_24h: c.price_change_percentage_24h_in_currency ?? c.price_change_percentage_24h, change_pct_7d: c.price_change_percentage_7d_in_currency,
+          })),
+        },
       };
     },
   }),

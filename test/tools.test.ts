@@ -68,4 +68,22 @@ describe("tools", () => {
     expect(() => safeArithmetic("process.exit()")).toThrow();
     expect(() => safeArithmetic("1e3 + 2")).not.toThrow();
   });
+
+  it("technical_signals falls back to hourly candles for young pools", async () => {
+    const hourly = Array.from({ length: 48 }, (_, i) => [1_700_000_000 + i * 3600, 1, 1.1, 0.9, 1 + i * 0.01, 50]);
+    const { d, calls } = deps({ "ohlcv/day": { data: { attributes: { ohlcv_list: [[1, 1, 1, 1, 1, 1]] } } }, "ohlcv/hour": { data: { attributes: { ohlcv_list: hourly } } } });
+    const r = await runTool("technical_signals", { pool: MINT }, d);
+    expect(JSON.parse(r.content).data).toMatchObject({ timeframe: "hour", bars: 48, trend: "up" });
+    expect(calls.map((c) => c.url).join(" ")).toMatch(/ohlcv\/hour\?limit=72/);
+  });
+
+  it("category_comparables combines category stats with its top coins", async () => {
+    const { d } = deps({
+      "/coins/markets": [{ id: "bonk", symbol: "bonk", name: "Bonk", current_price: 0.00002, market_cap: 1.5e9, total_volume: 2e8, price_change_percentage_24h: -3 }],
+      "/coins/categories": [{ id: "solana-meme-coins", name: "Solana Meme", market_cap: 9e9, market_cap_change_24h: 2.1, volume_24h: 1e9 }],
+    });
+    const data = JSON.parse((await runTool("category_comparables", { category_id: "solana-meme-coins" }, d)).content).data;
+    expect(data.category).toMatchObject({ name: "Solana Meme", market_cap_change_pct_24h: 2.1 });
+    expect(data.comparables[0]).toMatchObject({ id: "bonk", market_cap_usd: 1.5e9 });
+  });
 });

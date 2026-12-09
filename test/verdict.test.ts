@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { EvidenceLedger } from "../src/evidence.js";
+import { computeSignals, type Candle } from "../src/signals.js";
+import { checkVerdict, gate, parseVerdict } from "../src/verdict.js";
+
+function ledger(mint: { mintAuthority: string | null; freezeAuthority: string | null } | null, reserve = "250000") {
+  const l = new EvidenceLedger();
+  l.add("onchain_token", "u", { total_reserve_in_usd: reserve });
+  if (mint) l.add("solana_mint_account", "rpc", { ...mint, decimals: 6, supply: 1 });
+  return l;
+}
+const clean = { mintAuthority: null, freezeAuthority: null };
+const live = { mintAuthority: "Auth1111111111111111111111111111111111111111", freezeAuthority: null };
+
+describe("verdict", () => {
+  it("parses only the four labels", () => {
+    expect(parseVerdict("**Verdict:** Strong early signals. Clean.")).toBe("Strong early signals");
+    expect(parseVerdict("**Verdict:** high risk — mint live")).toBe("High risk");
+    expect(parseVerdict("**Verdict:** Medium risk.")).toBeNull();
+    expect(parseVerdict("no verdict")).toBeNull();
+  });
+  it("blocks positive verdicts while an authority is live", () => {
+    expect(checkVerdict("**Verdict:** Worth watching.", ledger(live))[0].reason).toMatch(/mint authority is live/);
+    expect(checkVerdict("**Verdict:** High risk.", ledger(live))).toEqual([]);
+  });
+  it("requires on-chain verification", () => {
+    expect(checkVerdict("**Verdict:** High risk.", ledger(null))[0].reason).toMatch(/not verified/);
+  });
+  it("requires liquidity for Strong early signals", () => {
+    expect(checkVerdict("**Verdict:** Strong early signals.", ledger(clean, "20000"))[0].reason).toMatch(/\$50,000/);
+    expect(checkVerdict("**Verdict:** Strong early signals.", ledger(clean))).toEqual([]);
+  });
+  it("gate rejects ungrounded memos even with a valid verdict", () => {
+    const g = gate("**Verdict:** Worth watching.", ledger(clean), [{ line: 3, reason: "x" }]);
+    expect(g).toMatchObject({ approved: false, verdict: "Worth watching" });
+  });
+});
+
+describe("computeSignals", () => {
+  const day = 86400;
+  // Synthetic candles: steady rise from 1.00 to 1.29 over 30 days, volume rising at the end.
+  const rising: Candle[] = Array.from({ length: 30 }, (_, i) => [1_700_000_000 + i * day, 1 + i * 0.01, 1 + i * 0.01 + 0.02, 1 + i * 0.01 - 0.02, 1 + i * 0.01, i >= 27 ? 300 : 100]);
+
+  it("reads an uptrend with rising volume", () => {
+    const s = computeSignals([...rising].reverse(), "day")!; // order-independent
+    expect(s.bars).toBe(30);
+    expect(s.trend).toBe("up");
+    expect(s.change_pct.over_all_bars).toBeCloseTo(29, 0);
+    expect(s.volume_trend_pct).toBe(200);
+    expect(s.max_drawdown_pct).toBe(0);
+  });
+  it("measures drawdown and distance from high", () => {
+    const crash: Candle[] = [[0, 1, 1, 1, 1, 1], [day, 1, 2, 1, 2, 1], [2 * day, 2, 2, 1, 1, 1]];
+    const s = computeSignals(crash, "hour")!;
+    expect(s.max_drawdown_pct).toBe(-50);
+    expect(s.pct_below_high).toBe(50);
+    expect(s.trend).toBe("too_little_data");
+  });
+  it("returns null without enough data", () => {
+    expect(computeSignals([], "day")).toBeNull();
+  });
+});
