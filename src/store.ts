@@ -25,8 +25,50 @@ CREATE TABLE IF NOT EXISTS research_runs (
   approved INTEGER, gate_reasons TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_runs_mint ON research_runs (mint, started_at);
+CREATE TABLE IF NOT EXISTS chats (
+  chat_id INTEGER PRIMARY KEY, joined_at TEXT NOT NULL, settings TEXT NOT NULL, wallet TEXT
+);
+CREATE TABLE IF NOT EXISTS watches (
+  chat_id INTEGER NOT NULL, mint TEXT NOT NULL, symbol TEXT, added_at TEXT NOT NULL,
+  last_verdict TEXT, last_liquidity REAL, last_checked TEXT, PRIMARY KEY (chat_id, mint)
+);
+CREATE TABLE IF NOT EXISTS mutes (chat_id INTEGER NOT NULL, mint TEXT NOT NULL, PRIMARY KEY (chat_id, mint));
+CREATE TABLE IF NOT EXISTS alerts (
+  id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, mint TEXT NOT NULL, kind TEXT NOT NULL, sent_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_chat ON alerts (chat_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_sightings_mint ON sightings (mint, seen_at);
 `;
+
+export interface ChatSettings {
+  /** Verdicts that send an alert for newly found tokens. */
+  verdicts: string[];
+  /** High risk alerts for tokens this chat holds or watches (on by default). */
+  highRiskOnHeld: boolean;
+  /** Alert when a watched token's liquidity falls by at least drainPct within a check interval. */
+  drainAlerts: boolean;
+  maxPerHour: number;
+  /** Quiet hours in UTC, [start, end). Null disables them. */
+  quiet: [number, number] | null;
+}
+
+export const DEFAULT_SETTINGS: ChatSettings = {
+  verdicts: ["Strong early signals", "Worth watching"],
+  highRiskOnHeld: true,
+  drainAlerts: true,
+  maxPerHour: 6,
+  quiet: null,
+};
+
+export interface WatchRow {
+  chat_id: number;
+  mint: string;
+  symbol: string | null;
+  added_at: string;
+  last_verdict: string | null;
+  last_liquidity: number | null;
+  last_checked: string | null;
+}
 
 export class Store {
   readonly db: DB;
@@ -83,6 +125,73 @@ export class Store {
   researchedSince(iso: string): number {
     const row = this.db.prepare("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status != 'failed'").get(iso) as { n: number };
     return Number(row.n);
+  }
+
+  // ---- Telegram chats, watches, mutes, alert log ----
+
+  /** Register a chat with default settings; returns true when it is new. */
+  addChat(chatId: number, at: string): boolean {
+    const r = this.db.prepare("INSERT OR IGNORE INTO chats (chat_id, joined_at, settings) VALUES (?, ?, ?)").run(chatId, at, JSON.stringify(DEFAULT_SETTINGS));
+    return Number(r.changes) > 0;
+  }
+
+  chatIds(): number[] {
+    return (this.db.prepare("SELECT chat_id FROM chats").all() as { chat_id: number }[]).map((r) => Number(r.chat_id));
+  }
+
+  settings(chatId: number): ChatSettings {
+    const row = this.db.prepare("SELECT settings FROM chats WHERE chat_id = ?").get(chatId) as { settings: string } | undefined;
+    return { ...DEFAULT_SETTINGS, ...(row ? (JSON.parse(row.settings) as Partial<ChatSettings>) : {}) };
+  }
+
+  setSettings(chatId: number, s: ChatSettings) {
+    this.db.prepare("UPDATE chats SET settings = ? WHERE chat_id = ?").run(JSON.stringify(s), chatId);
+  }
+
+  watch(chatId: number, mint: string, symbol: string | null, at: string, verdict: string | null, liquidity: number | null) {
+    this.db
+      .prepare(`INSERT INTO watches (chat_id, mint, symbol, added_at, last_verdict, last_liquidity, last_checked) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(chat_id, mint) DO NOTHING`)
+      .run(chatId, mint, symbol, at, verdict, liquidity, at);
+  }
+
+  unwatch(chatId: number, mint: string): boolean {
+    return Number(this.db.prepare("DELETE FROM watches WHERE chat_id = ? AND mint = ?").run(chatId, mint).changes) > 0;
+  }
+
+  watches(chatId?: number): WatchRow[] {
+    const q = chatId === undefined ? this.db.prepare("SELECT * FROM watches") : this.db.prepare("SELECT * FROM watches WHERE chat_id = ?");
+    return (chatId === undefined ? q.all() : q.all(chatId)) as unknown as WatchRow[];
+  }
+
+  updateWatch(chatId: number, mint: string, f: { verdict?: string | null; liquidity?: number | null; at: string }) {
+    this.db
+      .prepare("UPDATE watches SET last_verdict = COALESCE(?, last_verdict), last_liquidity = COALESCE(?, last_liquidity), last_checked = ? WHERE chat_id = ? AND mint = ?")
+      .run(f.verdict ?? null, f.liquidity ?? null, f.at, chatId, mint);
+  }
+
+  mute(chatId: number, mint: string) {
+    this.db.prepare("INSERT OR IGNORE INTO mutes (chat_id, mint) VALUES (?, ?)").run(chatId, mint);
+  }
+
+  isMuted(chatId: number, mint: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM mutes WHERE chat_id = ? AND mint = ?").get(chatId, mint));
+  }
+
+  logAlert(chatId: number, mint: string, kind: string, at: string) {
+    this.db.prepare("INSERT INTO alerts (chat_id, mint, kind, sent_at) VALUES (?, ?, ?, ?)").run(chatId, mint, kind, at);
+  }
+
+  alertsSince(chatId: number, iso: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE chat_id = ? AND sent_at >= ?").get(chatId, iso) as { n: number };
+    return Number(row.n);
+  }
+
+  /** Latest approved research run for a mint, for /check reuse and memo links. */
+  latestRun(mint: string): { started_at: string; verdict: string | null; approved: number | null; memo_dir: string | null } | undefined {
+    return this.db
+      .prepare("SELECT started_at, verdict, approved, memo_dir FROM research_runs WHERE mint = ? AND status = 'done' ORDER BY started_at DESC LIMIT 1")
+      .get(mint) as never;
   }
 
   close() {

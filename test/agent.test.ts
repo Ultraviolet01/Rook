@@ -30,12 +30,12 @@ describe("investigate", () => {
         { type: "tool_use", id: "t1", name: "onchain_token", input: { address: MINT } },
         { type: "tool_use", id: "t2", name: "solana_mint_account", input: { address: MINT } },
       ], "tool_use"),
-      msg([{ type: "text", text: "# JUP memo\n**Verdict:** Worth watching. Clean authorities.\n## Market\nPrice $0.81, 24h volume $48.2M [E1].\nNot financial advice." }]),
+      msg([{ type: "text", text: "# JUP memo\n**Verdict:** Interesting but wait. Clean authorities.\n## Market\nPrice $0.81, 24h volume $48.2M [E1].\nNot financial advice." }]),
     ]);
     const r = await investigate(MINT, loadConfig({}), { client, deps: deps() });
     expect(r.issues).toEqual([]);
     expect(r.toolCalls).toBe(2);
-    expect(r.gate).toEqual({ approved: true, verdict: "Worth watching", reasons: [] });
+    expect(r.gate).toEqual({ approved: true, verdict: "Interesting but wait", reasons: [] });
     expect(requests[0]).toMatchObject({ model: "claude-haiku-5-5", thinking: { type: "adaptive" } });
     expect(requests[0].fallbacks).toBeUndefined();
     const toolResult = requests[1].messages[2].content[0];
@@ -49,8 +49,8 @@ describe("investigate", () => {
         { type: "tool_use", id: "t1", name: "onchain_token", input: { address: MINT } },
         { type: "tool_use", id: "t2", name: "solana_mint_account", input: { address: MINT } },
       ], "tool_use"),
-      msg([{ type: "text", text: "**Verdict:** Worth watching. Fine.\nVolume was $90M [E1]." }]),
-      msg([{ type: "text", text: "**Verdict:** Worth watching. Fine.\nVolume was $48.2M [E1]." }]),
+      msg([{ type: "text", text: "**Verdict:** Interesting but wait. Fine.\nVolume was $90M [E1]." }]),
+      msg([{ type: "text", text: "**Verdict:** Interesting but wait. Fine.\nVolume was $48.2M [E1]." }]),
     ]);
     const r = await investigate(MINT, loadConfig({}), { client, deps: deps() });
     expect(requests[2].messages.at(-1).content).toMatch(/\$90M/);

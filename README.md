@@ -97,6 +97,25 @@ Each cycle:
 
 Every sighting, triage decision (with its reasons) and research run is kept in SQLite at `data/rook.db` (set `ROOK_DB` to move it).
 
+## Telegram bot
+
+```bash
+# put TELEGRAM_BOT_TOKEN in .env first (from @BotFather)
+npm start -- bot               # bot + scout: approved memos are sent to subscribed chats
+npm start -- bot --no-scout    # bot only: /check, /watch, /settings
+```
+
+Commands: `/start`, `/check <mint>`, `/watch <mint>`, `/unwatch <mint>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/connect`, `/help`.
+
+- **Only gated memos are sent.** A memo the gate rejects is never broadcast; `/check` shows "memo held back" with the reasons instead.
+- **Checks count.** Every card shows e.g. "3 of 4 checks passed · 1 warning": mint authority, freeze authority, liquidity of at least $15k, and top 10 wallets holding at most 25%. A check that could not run is **unknown, never safe**, and blocks "Strong early signals" and "Worth watching".
+- **No evidence ids in chat.** Ids can't be tapped in Telegram, so cards say "✓ Every figure matches its source" and a **Sources** button lists them.
+- **Alerts.** By default: Strong early signals and Worth watching for new tokens, and High risk for tokens you watch. At most 6 alerts an hour per chat, optional quiet hours, per-token mute.
+- **Liquidity drain.** Watched tokens are re-checked hourly; a fall of 30% or more since the last check sends an alert. Missing data is not reported as a drain.
+- **Links out.** DexScreener, Birdeye and Solscan on every card; Swap on Jupiter is never shown for High risk.
+
+The bot uses long polling, so it needs no public server.
+
 ## Tests
 
 ```bash
@@ -121,6 +140,10 @@ src/coingecko.ts   CoinGecko client
 src/solana.ts      Solana RPC reads
 src/anchor.ts      Memo-program anchoring and verification
 src/report.ts      memo rendering, sources table, hash
+src/verdict.ts     verdict gate and the checks list
+src/bot.ts         Telegram bot: commands, memo cards, alerts, drain checks
+src/telegram.ts    minimal Telegram Bot API client
+src/run-bot.ts     runs the bot with the scout and watchlist checks
 src/cli.ts         command line
 ```
 

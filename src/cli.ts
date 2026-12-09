@@ -6,6 +6,7 @@ import { investigate } from "./agent.js";
 import { anchorHash, explorerUrl, loadKeypair, verifyAnchor } from "./anchor.js";
 import { loadConfig } from "./config.js";
 import { memoHash, saveMemo } from "./report.js";
+import { runBot } from "./run-bot.js";
 import { runScout } from "./scout.js";
 
 const USAGE = `Rook: grounded due-diligence memos for Solana tokens
@@ -17,6 +18,9 @@ Usage:
   rook scout [--once] [--research] [--interval <sec>]
                            watch CoinGecko for new launches and traction, triage, and
                            (with --research) research the selected tokens
+  rook bot [--no-scout] [--interval <sec>]
+                           run the Telegram bot (needs TELEGRAM_BOT_TOKEN); also runs the
+                           scout and sends approved memos to subscribed chats
 
   --anchor   write the memo's SHA-256 to Solana (Memo program) and record the signature
   --out      output folder (default: memos/)
@@ -33,6 +37,12 @@ async function main(argv: string[]) {
       research: argv.includes("--research"),
       intervalSec: iv >= 0 ? Number(argv[iv + 1]) : 60,
     });
+    return;
+  }
+
+  if (argv[0] === "bot") {
+    const iv = argv.indexOf("--interval");
+    await runBot(cfg, { scout: !argv.includes("--no-scout"), scoutIntervalSec: iv >= 0 ? Number(argv[iv + 1]) : 120, watchIntervalSec: 3600 });
     return;
   }
 

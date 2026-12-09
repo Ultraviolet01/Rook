@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { EvidenceLedger } from "../src/evidence.js";
 import { computeSignals, type Candle } from "../src/signals.js";
-import { checkVerdict, gate, parseVerdict } from "../src/verdict.js";
+import { checkVerdict, gate, parseVerdict, runChecks, summarizeChecks } from "../src/verdict.js";
 
-function ledger(mint: { mintAuthority: string | null; freezeAuthority: string | null } | null, reserve = "250000") {
+function ledger(mint: { mintAuthority: string | null; freezeAuthority: string | null } | null, reserve = "250000", holders = true) {
   const l = new EvidenceLedger();
   l.add("onchain_token", "u", { total_reserve_in_usd: reserve });
   if (mint) l.add("solana_mint_account", "rpc", { ...mint, decimals: 6, supply: 1 });
+  if (holders) l.add("onchain_top_holders", "u", { holders: [{ percentage: "9.5" }, { percentage: "6" }] });
   return l;
 }
 const clean = { mintAuthority: null, freezeAuthority: null };
@@ -29,6 +30,17 @@ describe("verdict", () => {
   it("requires liquidity for Strong early signals", () => {
     expect(checkVerdict("**Verdict:** Strong early signals.", ledger(clean, "20000"))[0].reason).toMatch(/\$50,000/);
     expect(checkVerdict("**Verdict:** Strong early signals.", ledger(clean))).toEqual([]);
+  });
+  it("treats missing holder data as unknown and blocks positive verdicts", () => {
+    const l = ledger(clean, "250000", false);
+    expect(summarizeChecks(runChecks(l))).toBe("3 of 4 checks passed · 1 unknown");
+    expect(checkVerdict("**Verdict:** Worth watching.", l)[0].reason).toMatch(/unverified/);
+    expect(checkVerdict("**Verdict:** Interesting but wait.", l)).toEqual([]);
+  });
+  it("flags concentrated holders as a warning", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_top_holders", "u", { holders: [{ percentage: "30" }, { percentage: "8" }] });
+    expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "warn", detail: "top 10 wallets hold 38%" });
   });
   it("gate rejects ungrounded memos even with a valid verdict", () => {
     const g = gate("**Verdict:** Worth watching.", ledger(clean), [{ line: 3, reason: "x" }]);

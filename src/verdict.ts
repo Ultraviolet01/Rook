@@ -27,6 +27,55 @@ export function securityFacts(ledger: EvidenceLedger) {
 }
 
 export const MIN_LIQUIDITY_FOR_STRONG = 50_000;
+export const MIN_LIQUIDITY = 15_000;
+export const MAX_TOP10_SHARE_PCT = 25;
+
+/** Share of supply held by the top 10 wallets, from onchain_top_holders evidence. Null when not fetched or unreadable. */
+export function top10SharePct(ledger: EvidenceLedger): number | null {
+  const d = ledger.all().filter((e) => e.tool === "onchain_top_holders").at(-1)?.data as { holders?: { percentage?: string | number }[] } | undefined;
+  const pcts = (d?.holders ?? []).slice(0, 10).map((h) => Number(h.percentage)).filter(Number.isFinite);
+  return pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) * 10) / 10 : null;
+}
+
+export type CheckStatus = "pass" | "warn" | "fail" | "unknown";
+export interface Check { id: string; label: string; status: CheckStatus; detail: string }
+
+/** The checklist shown with every verdict ("3 of 4 checks passed"). Unknown means unverified, never safe. */
+export function runChecks(ledger: EvidenceLedger): Check[] {
+  const f = securityFacts(ledger);
+  const top10 = top10SharePct(ledger);
+  const auth = (live: boolean | null, what: string): Check => ({
+    id: what,
+    label: `${what} authority revoked`,
+    status: live === null ? "unknown" : live ? "fail" : "pass",
+    detail: live === null ? `${what} authority not checked on-chain` : live ? `${what} authority is live` : `${what} authority revoked`,
+  });
+  return [
+    auth(f.mintAuthorityLive, "mint"),
+    auth(f.freezeAuthorityLive, "freeze"),
+    {
+      id: "liquidity",
+      label: `liquidity at least $${MIN_LIQUIDITY.toLocaleString("en-US")}`,
+      status: f.liquidityUsd === null ? "unknown" : f.liquidityUsd >= MIN_LIQUIDITY ? "pass" : "fail",
+      detail: f.liquidityUsd === null ? "liquidity not fetched" : `$${Math.round(f.liquidityUsd).toLocaleString("en-US")} liquidity`,
+    },
+    {
+      id: "holders",
+      label: `top 10 wallets hold at most ${MAX_TOP10_SHARE_PCT}%`,
+      status: top10 === null ? "unknown" : top10 <= MAX_TOP10_SHARE_PCT ? "pass" : "warn",
+      detail: top10 === null ? "holder data unavailable" : `top 10 wallets hold ${top10}%`,
+    },
+  ];
+}
+
+export function summarizeChecks(checks: Check[]): string {
+  const n = (s: CheckStatus) => checks.filter((c) => c.status === s).length;
+  const parts = [`${n("pass")} of ${checks.length} checks passed`];
+  if (n("fail")) parts.push(`${n("fail")} failed`);
+  if (n("warn")) parts.push(`${n("warn")} warning${n("warn") > 1 ? "s" : ""}`);
+  if (n("unknown")) parts.push(`${n("unknown")} unknown`);
+  return parts.join(" · ");
+}
 
 /** Verdict rules: problems the agent can still fix in its repair pass. */
 export function checkVerdict(memo: string, ledger: EvidenceLedger): GroundingIssue[] {
@@ -37,6 +86,10 @@ export function checkVerdict(memo: string, ledger: EvidenceLedger): GroundingIss
   if (!f.verifiedOnChain) issues.push({ line: 0, reason: "authorities were not verified with solana_mint_account" });
   if ((f.mintAuthorityLive || f.freezeAuthorityLive) && (v === "Strong early signals" || v === "Worth watching")) {
     issues.push({ line: 0, reason: `"${v}" is not allowed while the ${f.mintAuthorityLive ? "mint" : "freeze"} authority is live; use "Interesting but wait" or "High risk"` });
+  }
+  const unknown = runChecks(ledger).filter((c) => c.status === "unknown");
+  if (unknown.length && (v === "Strong early signals" || v === "Worth watching")) {
+    issues.push({ line: 0, reason: `"${v}" is not allowed while checks are unverified (${unknown.map((c) => c.detail).join(", ")}); fetch the data or use "Interesting but wait"` });
   }
   if (v === "Strong early signals" && (f.liquidityUsd === null || f.liquidityUsd < MIN_LIQUIDITY_FOR_STRONG)) {
     issues.push({ line: 0, reason: `"Strong early signals" needs verified liquidity of at least $${MIN_LIQUIDITY_FOR_STRONG.toLocaleString("en-US")}` });

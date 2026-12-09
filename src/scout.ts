@@ -82,7 +82,7 @@ export function formatDecisions(ds: Decision[]): string {
 }
 
 /** Context handed to the research agent so it knows why this token was picked. */
-function researchPrompt(c: Candidate, d: Decision) {
+export function researchPrompt(c: Candidate, d: Decision) {
   const why = d.trigger === "new_launch" ? `a new launch (pool ${c.pool} on ${c.dex ?? "a DEX"})` : `showing traction (${d.reasons.join("; ")})`;
   return `${c.mint} — ${c.name} (${c.symbol}). Rook's scout flagged it as ${why}.`;
 }

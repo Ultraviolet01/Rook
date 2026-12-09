@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest";
+import { Bot, drainPct, inQuietHours, renderCard, type MemoCard } from "../src/bot.js";
+import { DEFAULT_SETTINGS, Store } from "../src/store.js";
+import type { SendOptions, TelegramApi, TgUpdate } from "../src/telegram.js";
+
+// Synthetic test data only: addresses and figures below are made up.
+const MINT = "So11111111111111111111111111111111111111112";
+const CHAT = 1001;
+
+class FakeApi implements TelegramApi {
+  sent: { chat: number; html: string; o?: SendOptions; id: number }[] = [];
+  edits: { chat: number; id: number; html: string; o?: SendOptions }[] = [];
+  answers: (string | undefined)[] = [];
+  private n = 0;
+  async send(chat: number, html: string, o?: SendOptions) {
+    const id = ++this.n;
+    this.sent.push({ chat, html, o, id });
+    return id;
+  }
+  async edit(chat: number, id: number, html: string, o?: SendOptions) {
+    this.edits.push({ chat, id, html, o });
+  }
+  async answer(_id: string, text?: string) {
+    this.answers.push(text);
+  }
+  async updates(): Promise<TgUpdate[]> {
+    return [];
+  }
+}
+
+function card(over: Partial<MemoCard> = {}): MemoCard {
+  return {
+    mint: MINT,
+    symbol: "$TEST",
+    verdict: "Worth watching",
+    approved: true,
+    gateReasons: [],
+    checks: [
+      { id: "mint", label: "", status: "pass", detail: "mint authority revoked" },
+      { id: "freeze", label: "", status: "pass", detail: "freeze authority revoked" },
+      { id: "liquidity", label: "", status: "pass", detail: "$84,200 liquidity" },
+      { id: "holders", label: "", status: "warn", detail: "top 10 wallets hold 38%" },
+    ],
+    summary: "Real buyers, but holders are concentrated.",
+    liquidityUsd: 84_200,
+    asOf: "2026-12-09T21:40:00.000Z",
+    sources: [{ id: "E1", source: "https://example.test/onchain" }],
+    ...over,
+  };
+}
+
+const msg = (text: string, id = 1): TgUpdate => ({ update_id: id, message: { message_id: id, chat: { id: CHAT }, text } });
+const tap = (data: string, messageId = 1): TgUpdate => ({ update_id: 99, callback_query: { id: "q", data, from: { id: CHAT }, message: { message_id: messageId, chat: { id: CHAT } } } });
+
+function setup(research: (mint: string) => Promise<MemoCard> = async () => card(), now = Date.parse("2026-12-09T12:00:00Z")) {
+  const api = new FakeApi();
+  const store = new Store(":memory:");
+  let liq: number | null = 100_000;
+  const bot = new Bot({ api, store, research, liquidity: async () => liq, now: () => now });
+  return { api, store, bot, setLiq: (v: number | null) => (liq = v) };
+}
+
+describe("renderCard", () => {
+  it("shows verdict, check count, flagged checks and attribution, with no evidence ids", () => {
+    const { html, keyboard } = renderCard(card());
+    expect(html).toContain("$TEST · ● Worth watching");
+    expect(html).toContain("3 of 4 checks passed · 1 warning");
+    expect(html).toContain("! top 10 wallets hold 38%");
+    expect(html).toContain("Data by CoinGecko");
+    expect(html).not.toMatch(/\bE\d+\b/);
+    const texts = keyboard.flat().map((b) => b.text);
+    expect(texts).toEqual(expect.arrayContaining(["👁 Watch", "Sources (1)", "DexScreener ↗", "Solscan ↗", "Swap on Jupiter ↗"]));
+  });
+  it("never offers a swap on High risk", () => {
+    const { keyboard } = renderCard(card({ verdict: "High risk" }));
+    expect(keyboard.flat().some((b) => b.text.includes("Swap"))).toBe(false);
+  });
+});
+
+describe("Bot commands", () => {
+  it("/start registers the chat and sends the hello with buttons, then defaults", async () => {
+    const { api, store, bot } = setup();
+    await bot.handle(msg("/start"));
+    expect(store.chatIds()).toEqual([CHAT]);
+    expect(api.sent[0].o?.keyboard?.flat().map((b) => b.text)).toEqual(["🔗 Connect wallet", "Skip for now"]);
+    expect(api.sent[1].html).toContain("Max 6 an hour");
+  });
+  it("/check edits one message from researching into the card", async () => {
+    const { api, bot } = setup();
+    await bot.handle(msg(`/check ${MINT}`));
+    expect(api.sent).toHaveLength(1);
+    expect(api.sent[0].html).toContain("Researching");
+    expect(api.edits.at(-1)!.html).toContain("● Worth watching");
+    expect(api.edits.at(-1)!.id).toBe(api.sent[0].id);
+  });
+  it("/check shows held-back reasons instead of an unapproved memo", async () => {
+    const { api, bot } = setup(async () => card({ approved: false, gateReasons: ["1 figure(s) failed the grounding check"] }));
+    await bot.handle(msg(`/check ${MINT}`));
+    const last = api.edits.at(-1)!.html;
+    expect(last).toContain("memo held back");
+    expect(last).toContain("failed the grounding check");
+    expect(last).not.toContain("Worth watching");
+  });
+  it("/check rejects a non-address and reports research failures honestly", async () => {
+    const { api, bot } = setup(async () => { throw new Error("fetch failed"); });
+    await bot.handle(msg("/check hello"));
+    expect(api.sent[0].html).toContain("doesn't look like a Solana address");
+    await bot.handle(msg(`/check ${MINT}`, 2));
+    expect(api.edits.at(-1)!.html).toContain("couldn't finish researching");
+  });
+  it("Watch button adds to the watchlist and flips to Stop watching", async () => {
+    const { api, store, bot } = setup();
+    await bot.handle(msg(`/check ${MINT}`));
+    await bot.handle(tap(`w:${MINT}`));
+    expect(store.watches(CHAT).map((w) => w.mint)).toEqual([MINT]);
+    expect(api.edits.at(-1)!.o?.keyboard?.flat().some((b) => b.text === "Stop watching")).toBe(true);
+  });
+  it("settings toggles persist", async () => {
+    const { store, bot } = setup();
+    await bot.handle(msg("/settings"));
+    await bot.handle(tap("s:v1")); // Worth watching off
+    await bot.handle(tap("s:drain"));
+    const s = store.settings(CHAT);
+    expect(s.verdicts).toEqual(["Strong early signals"]);
+    expect(s.drainAlerts).toBe(false);
+  });
+  it("/quiet validates input", async () => {
+    const { api, store, bot } = setup();
+    await bot.handle(msg("/quiet 25 7"));
+    expect(api.sent[0].html).toContain("Send /quiet");
+    await bot.handle(msg("/quiet 23 7", 2));
+    expect(store.settings(CHAT).quiet).toEqual([23, 7]);
+  });
+});
+
+describe("broadcast", () => {
+  it("sends approved memos only for chosen verdicts, respecting mutes", async () => {
+    const { api, bot } = setup();
+    await bot.handle(msg("/start"));
+    api.sent = [];
+    expect(await bot.broadcast(card({ verdict: "Interesting but wait" }))).toBe(0);
+    expect(await bot.broadcast(card({ approved: false }))).toBe(0);
+    expect(await bot.broadcast(card())).toBe(1);
+    await bot.handle(tap(`m:${MINT}`));
+    expect(await bot.broadcast(card())).toBe(0);
+  });
+  it("sends High risk only to chats watching that token", async () => {
+    const { bot } = setup();
+    await bot.handle(msg("/start"));
+    expect(await bot.broadcast(card({ verdict: "High risk" }))).toBe(0);
+    await bot.handle(msg(`/watch ${MINT}`, 2));
+    expect(await bot.broadcast(card({ verdict: "High risk" }))).toBe(1);
+  });
+  it("caps alerts per hour", async () => {
+    const { store, bot } = setup();
+    await bot.handle(msg("/start"));
+    store.setSettings(CHAT, { ...DEFAULT_SETTINGS, maxPerHour: 2 });
+    const results = [];
+    for (let i = 0; i < 3; i++) results.push(await bot.broadcast(card({ mint: `${MINT.slice(0, -1)}${i}` })));
+    expect(results).toEqual([1, 1, 0]);
+  });
+});
+
+describe("watchlist drain alerts", () => {
+  it("alerts once liquidity falls 30% or more, and treats unknown as no data", async () => {
+    const { api, bot, setLiq } = setup(async () => card({ liquidityUsd: 100_000 }));
+    await bot.handle(msg(`/check ${MINT}`));
+    await bot.handle(tap(`w:${MINT}`));
+    api.sent = [];
+    setLiq(80_000);
+    expect((await bot.checkWatches()).alerts).toBe(0);
+    setLiq(null);
+    expect((await bot.checkWatches()).alerts).toBe(0);
+    setLiq(50_000);
+    expect((await bot.checkWatches()).alerts).toBe(1);
+    expect(api.sent.at(-1)!.html).toContain("liquidity fell 37.5%");
+  });
+  it("helpers", () => {
+    expect(drainPct(100, 66)).toBe(34);
+    expect(drainPct(null, 5)).toBeNull();
+    expect(inQuietHours({ ...DEFAULT_SETTINGS, quiet: [23, 7] }, Date.parse("2026-12-09T02:00:00Z"))).toBe(true);
+    expect(inQuietHours({ ...DEFAULT_SETTINGS, quiet: [23, 7] }, Date.parse("2026-12-09T12:00:00Z"))).toBe(false);
+  });
+});
