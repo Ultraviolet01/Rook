@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair } from "@solana/web3.js";
 import { investigate } from "./agent.js";
 import { anchorHash, explorerUrl, loadKeypair, verifyAnchor } from "./anchor.js";
 import { loadConfig } from "./config.js";
-import { memoHash, renderReport } from "./report.js";
+import { memoHash, saveMemo } from "./report.js";
+import { runScout } from "./scout.js";
 
 const USAGE = `Rook: grounded due-diligence memos for Solana tokens
 
@@ -13,6 +14,9 @@ Usage:
   rook <mint address | ticker | name> [--anchor] [--out <dir>]
   rook verify <memo dir>
   rook keygen              create the devnet keypair used by --anchor
+  rook scout [--once] [--research] [--interval <sec>]
+                           watch CoinGecko for new launches and traction, triage, and
+                           (with --research) research the selected tokens
 
   --anchor   write the memo's SHA-256 to Solana (Memo program) and record the signature
   --out      output folder (default: memos/)
@@ -21,6 +25,16 @@ Usage:
 async function main(argv: string[]) {
   const cfg = loadConfig();
   if (!argv.length || argv.includes("-h") || argv.includes("--help")) return void console.log(USAGE);
+
+  if (argv[0] === "scout") {
+    const iv = argv.indexOf("--interval");
+    await runScout(cfg, {
+      once: argv.includes("--once"),
+      research: argv.includes("--research"),
+      intervalSec: iv >= 0 ? Number(argv[iv + 1]) : 60,
+    });
+    return;
+  }
 
   if (argv[0] === "keygen") {
     if (existsSync(cfg.anchorKeypairPath)) throw new Error(`${cfg.anchorKeypairPath} already exists`);
@@ -59,12 +73,7 @@ async function main(argv: string[]) {
     },
   });
 
-  const report = renderReport(target, result);
-  const evidence = JSON.stringify(result.ledger.all(), null, 2);
-  const dir = join(outRoot, `${target.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 48)}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "memo.md"), report);
-  writeFileSync(join(dir, "evidence.json"), evidence);
+  const { dir, report, evidence } = saveMemo(target, result, outRoot);
 
   console.log(report);
   console.error(`Saved to ${dir}`);

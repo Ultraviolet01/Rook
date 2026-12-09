@@ -44,6 +44,12 @@ export class CoinGecko {
   onchainPoolTrades(pool: string) {
     return this.get(`/onchain/networks/solana/pools/${pool}/trades`);
   }
+  newPools(page = 1) {
+    return this.get("/onchain/networks/solana/new_pools", { include: "base_token,quote_token", page });
+  }
+  trendingPools(duration: "5m" | "1h" | "6h" | "24h" = "1h", page = 1) {
+    return this.get("/onchain/networks/solana/trending_pools", { include: "base_token,quote_token", duration, page });
+  }
   categories() {
     return this.get("/coins/categories");
   }

@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { parsePools } from "../src/feeds.js";
+import { runCycle } from "../src/scout.js";
+import { Store } from "../src/store.js";
+import { DEFAULT_RULES, evaluate, spikeRatio, triage } from "../src/triage.js";
+import { MINT_A, MINT_B, MINT_C, NOW, newPools, trendingPools } from "./fixtures/pools.js";
+
+const cands = () => [...parsePools(newPools, "new_pools", "u1", NOW), ...parsePools(trendingPools, "trending_pools", "u2", NOW)];
+const fresh = { hoursSinceResearch: () => null, researchedLastHour: 0 };
+
+describe("parsePools", () => {
+  it("normalises pools and picks the non-SOL side as the subject", () => {
+    const c = cands();
+    expect(c.map((x) => x.mint)).toEqual([MINT_A, MINT_B, MINT_C]);
+    expect(c[0]).toMatchObject({ symbol: "AAA", liquidityUsd: 84000, volumeH1: 52000, txH1: 235, buyersH1: 88, dex: "raydium" });
+    expect(c[0].ageHours).toBeCloseTo(3);
+    expect(c[1].symbol).toBe("BBB");
+  });
+  it("tolerates missing fields", () => {
+    expect(parsePools({ data: [{ attributes: {}, relationships: {} }] }, "new_pools", "u", NOW)).toEqual([]);
+    expect(parsePools(null, "new_pools", "u", NOW)).toEqual([]);
+  });
+});
+
+describe("triage", () => {
+  it("passes a healthy new launch and explains why", () => {
+    const d = evaluate(cands()[0], DEFAULT_RULES, fresh);
+    expect(d).toMatchObject({ passed: true, trigger: "new_launch" });
+    expect(d.reasons.join(" ")).toMatch(/liquidity \$84,000/);
+  });
+  it("rejects thin liquidity with the failing rule", () => {
+    const d = evaluate(cands()[1], DEFAULT_RULES, fresh);
+    expect(d.passed).toBe(false);
+    expect(d.reasons.join(" ")).toMatch(/liquidity \$4,200 < \$15,000/);
+  });
+  it("treats older trending tokens as traction and computes the spike", () => {
+    const c = cands()[2];
+    expect(spikeRatio(c)).toBeCloseTo(410000 / (1900000 / 24));
+    expect(evaluate(c, DEFAULT_RULES, fresh)).toMatchObject({ passed: true, trigger: "traction" });
+  });
+  it("rejects an older token without traction", () => {
+    const c = { ...cands()[2], source: "new_pools" as const, volumeH1: 50000, volumeH24: 1900000 };
+    expect(evaluate(c, DEFAULT_RULES, fresh).reasons.join(" ")).toMatch(/no traction/);
+  });
+  it("honours the cooldown", () => {
+    const d = evaluate(cands()[0], DEFAULT_RULES, { hoursSinceResearch: () => 2, researchedLastHour: 0 });
+    expect(d.reasons.join(" ")).toMatch(/cooldown/);
+  });
+  it("selects by score within the hourly budget", () => {
+    const ds = triage(cands(), { ...DEFAULT_RULES, maxResearchPerHour: 1 }, fresh);
+    expect(ds.filter((d) => d.selected).map((d) => d.candidate.mint)).toEqual([MINT_C]);
+    expect(ds.find((d) => d.candidate.mint === MINT_A)!.reasons).toContain("hourly research budget used");
+  });
+});
+
+describe("runCycle", () => {
+  it("stores sightings and decisions, researches selected tokens, then respects cooldown", async () => {
+    const store = new Store(":memory:");
+    let t = NOW;
+    const researched: string[] = [];
+    const deps = {
+      store,
+      now: () => t,
+      fetch: async () => ({ candidates: cands(), errors: [] }),
+      research: async (c: { mint: string }) => { researched.push(c.mint); return { verdict: "Worth watching", memoDir: "m", issues: 0 }; },
+    };
+    const r1 = await runCycle(deps);
+    expect(researched.sort()).toEqual([MINT_A, MINT_C].sort());
+    expect(r1.researched.every((x) => x.verdict === "Worth watching")).toBe(true);
+
+    t += 10 * 60_000; // ten minutes later: both are cooling down
+    const r2 = await runCycle(deps);
+    expect(r2.decisions.filter((d) => d.selected)).toEqual([]);
+    expect(researched).toHaveLength(2);
+
+    const n = store.db.prepare("SELECT COUNT(*) AS n FROM decisions").get() as { n: number };
+    expect(Number(n.n)).toBe(6);
+    store.close();
+  });
+
+  it("records a failed research run and does not count it toward cooldown", async () => {
+    const store = new Store(":memory:");
+    const r = await runCycle({
+      store, now: () => NOW,
+      fetch: async () => ({ candidates: [cands()[0]], errors: ["trending_pools: HTTP 429"] }),
+      research: async () => { throw new Error("boom"); },
+    });
+    expect(r.errors).toEqual(["trending_pools: HTTP 429"]);
+    expect(r.researched[0]).toMatchObject({ mint: MINT_A, error: "boom" });
+    expect(store.hoursSinceResearch(MINT_A, NOW)).toBeNull();
+    store.close();
+  });
+});
