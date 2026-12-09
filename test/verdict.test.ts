@@ -42,6 +42,11 @@ describe("verdict", () => {
     l.add("onchain_top_holders", "u", { holders: [{ percentage: "30" }, { percentage: "8" }] });
     expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "warn", detail: "top 10 wallets hold 38%" });
   });
+  it("measures liquidity from pools (both sides), not the token-side reserve", () => {
+    const l = ledger(clean, "37287");
+    l.add("onchain_token_pools", "u", [{ reserve_usd: "77233.34" }, { reserve_usd: "0.0" }]);
+    expect(runChecks(l).find((c) => c.id === "liquidity")!.detail).toBe("$77,233 liquidity");
+  });
   it("gate rejects ungrounded memos even with a valid verdict", () => {
     const g = gate("**Verdict:** Worth watching.", ledger(clean), [{ line: 3, reason: "x" }]);
     expect(g).toMatchObject({ approved: false, verdict: "Worth watching" });

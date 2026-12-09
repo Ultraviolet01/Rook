@@ -28,6 +28,12 @@ describe("triage", () => {
     expect(d).toMatchObject({ passed: true, trigger: "new_launch" });
     expect(d.reasons.join(" ")).toMatch(/liquidity \$84,000/);
   });
+  it("rejects wash trading: many trades from very few buyers", () => {
+    const c = { ...cands()[0], txH1: 5983, buyersH1: 22 }; // shape seen in live data
+    const d = evaluate(c, DEFAULT_RULES, fresh);
+    expect(d.passed).toBe(false);
+    expect(d.reasons.join(" ")).toMatch(/272 trades per buyer in 1h looks like wash trading/);
+  });
   it("rejects thin liquidity with the failing rule", () => {
     const d = evaluate(cands()[1], DEFAULT_RULES, fresh);
     expect(d.passed).toBe(false);

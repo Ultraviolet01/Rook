@@ -85,9 +85,11 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
     research: (mint, onStep) => research(mint, mint, onStep),
     holding: (owner, mint) => rpc.holding(owner, mint),
     liquidity: async (mint) => {
-      const r = await cg.onchainToken(mint);
-      const v = Number((r.data as any)?.data?.attributes?.total_reserve_in_usd);
-      return Number.isFinite(v) ? v : null;
+      // Same measure as the memo: summed pool liquidity, so the drain baseline and the card agree.
+      const r = await cg.onchainTokenPools(mint);
+      const pools: any[] = (r.data as any)?.data ?? [];
+      const vals = pools.slice(0, 10).map((p) => Number(p?.attributes?.reserve_in_usd)).filter(Number.isFinite);
+      return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
     },
   });
 

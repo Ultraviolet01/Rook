@@ -17,7 +17,11 @@ export function securityFacts(ledger: EvidenceLedger) {
     | { mintAuthority: string | null; freezeAuthority: string | null }
     | undefined;
   const token = ledger.all().filter((e) => e.tool === "onchain_token").at(-1)?.data as { total_reserve_in_usd?: string | number } | undefined;
-  const reserve = token?.total_reserve_in_usd !== undefined ? Number(token.total_reserve_in_usd) : null;
+  // Pool liquidity (both sides), as DEX screens show it. CoinGecko's total_reserve_in_usd counts only the
+  // token's own side, about half, so it is a fallback when the pools were not fetched.
+  const pools = ledger.all().filter((e) => e.tool === "onchain_token_pools").at(-1)?.data as { reserve_usd?: string | number }[] | undefined;
+  const poolSum = Array.isArray(pools) ? pools.map((p) => Number(p.reserve_usd)).filter(Number.isFinite).reduce((a, b) => a + b, 0) : null;
+  const reserve = poolSum !== null && Array.isArray(pools) && pools.length ? poolSum : token?.total_reserve_in_usd !== undefined ? Number(token.total_reserve_in_usd) : null;
   return {
     verifiedOnChain: Boolean(mint),
     mintAuthorityLive: mint ? mint.mintAuthority !== null : null,

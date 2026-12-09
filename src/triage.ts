@@ -10,6 +10,8 @@ export interface TriageRules {
   maxNewAgeHours: number; // a "new launch" is younger than this
   minTxH1: number;
   minBuyersH1: number;
+  /** Trades per distinct buyer in 1h above this look like wash trading (a few wallets trading with themselves). */
+  maxTradesPerBuyer: number;
   minVolumeH1Usd: number; // traction floor for older tokens
   minSpikeRatio: number; // last hour's volume vs the 24h hourly average
   cooldownHours: number; // don't re-research a token this soon
@@ -22,6 +24,7 @@ export const DEFAULT_RULES: TriageRules = {
   maxNewAgeHours: 72,
   minTxH1: 40,
   minBuyersH1: 15,
+  maxTradesPerBuyer: 40,
   minVolumeH1Usd: 20_000,
   minSpikeRatio: 3,
   cooldownHours: 24,
@@ -77,6 +80,10 @@ export function evaluate(c: Candidate, rules: TriageRules, ctx: TriageContext): 
   check(c.liquidityUsd >= rules.minLiquidityUsd, `liquidity ${usd(c.liquidityUsd)}`, `liquidity ${usd(c.liquidityUsd)} < ${usd(rules.minLiquidityUsd)}`);
   check(c.txH1 >= rules.minTxH1, `${c.txH1} trades in 1h`, `only ${c.txH1} trades in 1h`);
   if (c.buyersH1 !== null) check(c.buyersH1 >= rules.minBuyersH1, `${c.buyersH1} buyers in 1h`, `only ${c.buyersH1} buyers in 1h`);
+  if (c.buyersH1 !== null && c.buyersH1 > 0) {
+    const perBuyer = Math.round((c.txH1 / c.buyersH1) * 10) / 10;
+    check(perBuyer <= rules.maxTradesPerBuyer, `${perBuyer} trades per buyer`, `${perBuyer} trades per buyer in 1h looks like wash trading`);
+  }
 
   const since = ctx.hoursSinceResearch(c.mint);
   check(since === null || since >= rules.cooldownHours, since === null ? "not researched before" : `last researched ${since.toFixed(1)}h ago`, `researched ${since?.toFixed(1)}h ago (cooldown ${rules.cooldownHours}h)`);
