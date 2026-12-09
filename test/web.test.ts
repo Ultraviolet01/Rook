@@ -38,6 +38,7 @@ describe("markdown", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain('<a class="ev" href="#E1">E1</a>');
     expect(html).toContain('<tr id="E1">');
+    expect(renderMarkdown("Volume 80.8% [E15, E3].")).toContain('<a class="ev" href="#E15">E15</a>, <a class="ev" href="#E3">E3</a>');
   });
 });
 

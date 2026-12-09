@@ -8,7 +8,9 @@ function inline(s: string): string {
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" rel="noopener noreferrer">$1</a>')
     // Evidence ids become anchors into the sources table.
-    .replace(/\[(E\d+)\]/g, '<a class="ev" href="#$1">$1</a>');
+    .replace(/\[(E\d+(?:\s*,\s*E\d+)*)\]/g, (_m, list: string) =>
+      list.split(/\s*,\s*/).map((id) => `<a class="ev" href="#${id}">${id}</a>`).join(", "),
+    );
 }
 
 export function renderMarkdown(md: string): string {

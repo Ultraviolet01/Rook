@@ -231,7 +231,12 @@ export function createWeb(d: WebDeps): Server {
 
       if (memoMatch[1] === "memo") {
         const proof = anchor ? ` · <a href="/proof/${encodeURIComponent(basename(dir))}">Verified on Solana ↗</a>` : "";
-        return send(res, 200, page("Memo", `<p class="m" style="font-size:14px">Rook memo${proof}</p>${renderMarkdown(report)}`));
+        // A memo the gate rejected is never presented as a finding.
+        const held = report.match(/\*\*Gate: not approved\.\*\*\s*(.*)/);
+        const banner = held
+          ? `<div class="card bad" role="alert"><b>Held back: this memo failed Rook's own checks</b><p class="m" style="margin:6px 0 0">${esc(held[1])} It was not sent to anyone. Read it as a draft, not a finding.</p></div>`
+          : "";
+        return send(res, 200, page("Memo", `${banner}<p class="m" style="font-size:14px">Rook memo${held ? "" : proof}</p>${renderMarkdown(report)}`));
       }
 
       // Proof page: the headline is the result of the check, never assumed.
