@@ -1,5 +1,6 @@
 import type { EvidenceLedger } from "./evidence.js";
 import type { GroundingIssue } from "./grounding.js";
+import { riskyExtensions } from "./solana.js";
 
 export const VERDICTS = ["Strong early signals", "Worth watching", "Interesting but wait", "High risk"] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -32,6 +33,7 @@ export function securityFacts(ledger: EvidenceLedger) {
     transferFeeAuthorityLive: mint ? Boolean(feeExt?.transferFeeConfigAuthority) : null,
     transferFeeBps: mint ? feeBps : null,
     liquidityUsd: Number.isFinite(reserve) ? reserve : null,
+    riskyExtensions: mint ? riskyExtensions(mint.extensions) : [],
   };
 }
 
@@ -109,6 +111,9 @@ export function checkVerdict(memo: string, ledger: EvidenceLedger): GroundingIss
   if ((f.mintAuthorityLive || f.freezeAuthorityLive || f.transferFeeAuthorityLive) && (v === "Strong early signals" || v === "Worth watching")) {
     const which = f.mintAuthorityLive ? "mint" : f.freezeAuthorityLive ? "freeze" : "transfer-fee";
     issues.push({ line: 0, reason: `"${v}" is not allowed while the ${which} authority is live; use "Interesting but wait" or "High risk"` });
+  }
+  if (f.riskyExtensions.length && (v === "Strong early signals" || v === "Worth watching")) {
+    issues.push({ line: 0, reason: `"${v}" is not allowed with risky Token-2022 extensions (${f.riskyExtensions.join("; ")}); use "Interesting but wait" or "High risk"` });
   }
   const unknown = runChecks(ledger).filter((c) => c.status === "unknown");
   if (unknown.length && (v === "Strong early signals" || v === "Worth watching")) {

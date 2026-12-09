@@ -20,7 +20,7 @@ export class CoinGecko {
   }
   coin(id: string) {
     return this.get(`/coins/${encodeURIComponent(id)}`, {
-      localization: "false", tickers: "false", community_data: "false", developer_data: "false", sparkline: "false",
+      localization: "false", tickers: "false", community_data: "true", developer_data: "false", sparkline: "false",
     });
   }
   coinMarketChart(id: string, days: number) {
@@ -40,6 +40,9 @@ export class CoinGecko {
   }
   onchainPoolOhlcv(pool: string, timeframe: "day" | "hour", limit: number) {
     return this.get(`/onchain/networks/solana/pools/${pool}/ohlcv/${timeframe}`, { limit });
+  }
+  onchainPool(pool: string) {
+    return this.get(`/onchain/networks/solana/pools/${pool}`);
   }
   onchainPoolTrades(pool: string) {
     return this.get(`/onchain/networks/solana/pools/${pool}/trades`);

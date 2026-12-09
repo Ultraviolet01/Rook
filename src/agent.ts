@@ -40,7 +40,8 @@ The verdict label must be exactly one of:
 - Worth watching: sound on the checks, but unproven or ordinary against peers.
 - Interesting but wait: mixed signals, too early, or important data missing.
 - High risk: serious red flags (live authorities, thin liquidity, heavy concentration, heavy selling).
-A live mint, freeze or transfer-fee authority (Token-2022 transferFeeConfig in solana_mint_account extensions) never gets "Strong early signals" or "Worth watching". Plain language, no hype. End with: "Not financial advice."`;
+A live mint, freeze or transfer-fee authority (Token-2022 transferFeeConfig in solana_mint_account extensions) never gets "Strong early signals" or "Worth watching". Neither do risky Token-2022 extensions (riskyExtensions in solana_mint_account: permanent delegate, transfer hook, non-transferable, frozen-by-default, pausable).
+Deeper checks to run when relevant: deployer_profile (who launched it, their wallet age and activity, their share, launchpad graduation, listed socials); locked_liquidity_pct in onchain_token_pools (unlocked LP can be pulled); clustering in onchain_pool_trades (one or a few wallets doing most of the buying, or 3+ buyers in one block, suggests bundled or coordinated buys). For a listed coin, coingecko_coin includes links and community counts. Rook has no X/social API: say so under Data gaps rather than guessing at traction. Plain language, no hype. End with: "Not financial advice."`;
 
 export interface MemoResult {
   memo: string;

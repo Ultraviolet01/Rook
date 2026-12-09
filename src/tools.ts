@@ -54,6 +54,19 @@ function slimCoin(d: any) {
     ath_change_pct: md.ath_change_percentage?.usd, ath_date: md.ath_date?.usd,
     circulating_supply: md.circulating_supply, total_supply: md.total_supply, max_supply: md.max_supply,
     last_updated: d?.last_updated,
+    links: {
+      homepage: (d?.links?.homepage ?? []).filter(Boolean).slice(0, 2),
+      twitter: d?.links?.twitter_screen_name || null,
+      telegram: d?.links?.telegram_channel_identifier || null,
+      github: (d?.links?.repos_url?.github ?? []).filter(Boolean).slice(0, 2),
+    },
+    community: d?.community_data ? {
+      twitter_followers: d.community_data.twitter_followers ?? null,
+      telegram_users: d.community_data.telegram_channel_user_count ?? null,
+      reddit_subscribers: d.community_data.reddit_subscribers ?? null,
+    } : null,
+    watchlist_users: d?.watchlist_portfolio_users ?? null,
+    sentiment_votes_up_pct: d?.sentiment_votes_up_percentage ?? null,
   };
 }
 
@@ -84,7 +97,32 @@ function slimPools(d: any) {
     created_at: p.attributes?.pool_created_at, reserve_usd: p.attributes?.reserve_in_usd,
     volume_usd_24h: p.attributes?.volume_usd?.h24, price_change_pct_24h: p.attributes?.price_change_percentage?.h24,
     transactions_24h: p.attributes?.transactions?.h24, base_token_price_usd: p.attributes?.base_token_price_usd,
+    locked_liquidity_pct: p.attributes?.locked_liquidity_percentage ?? null,
   }));
+}
+
+/** Who is trading: concentration of buy volume and same-block buys (bundles). */
+export function tradeClusters(trades: any[]) {
+  const buys = trades.filter((t) => t.kind === "buy");
+  const byWallet = new Map<string, number>();
+  for (const t of buys) byWallet.set(t.tx_from_address, (byWallet.get(t.tx_from_address) ?? 0) + Number(t.volume_in_usd ?? 0));
+  const total = [...byWallet.values()].reduce((a, b) => a + b, 0);
+  const top = [...byWallet.values()].sort((a, b) => b - a);
+  const share = (n: number) => (total > 0 ? round((top.slice(0, n).reduce((a, b) => a + b, 0) / total) * 100, 1) : null);
+  const perBlock = new Map<number, Set<string>>();
+  for (const t of buys) {
+    const s = perBlock.get(t.block_number) ?? new Set<string>();
+    s.add(t.tx_from_address);
+    perBlock.set(t.block_number, s);
+  }
+  const bundled = [...perBlock.values()].filter((s) => s.size >= 3);
+  return {
+    unique_wallets: new Set(trades.map((t) => t.tx_from_address)).size,
+    unique_buyers: byWallet.size,
+    top1_buy_share_pct: share(1), top5_buy_share_pct: share(5),
+    blocks_with_3plus_buyers: bundled.length,
+    max_buyers_in_one_block: Math.max(0, ...[...perBlock.values()].map((s) => s.size)),
+  };
 }
 
 function truncate(data: unknown): unknown {
@@ -140,10 +178,21 @@ export const TOOLS = [
   }),
   def({
     name: "onchain_token_pools",
-    description: "Top 10 DEX pools for a Solana token: DEX, pool age, liquidity (reserve_usd), 24h volume and transactions.",
+    description: "Top 10 DEX pools for a Solana token: DEX, pool age, liquidity (reserve_usd), 24h volume, transactions and locked_liquidity_pct (share of LP locked or burned; null = unknown).",
     schema: z.object({ address: solAddress }),
     jsonSchema: addressInput,
-    run: async ({ address }, d) => { const r = await d.cg.onchainTokenPools(address); return { source: r.url, data: slimPools(r.data) }; },
+    run: async ({ address }, d) => {
+      const r = await d.cg.onchainTokenPools(address);
+      const pools = slimPools(r.data);
+      // The list omits the LP lock share; read it for the top pool from the pool endpoint.
+      if (pools[0]?.pool) {
+        try {
+          const p = await d.cg.onchainPool(pools[0].pool);
+          pools[0].locked_liquidity_pct = (p.data as any)?.data?.attributes?.locked_liquidity_percentage ?? null;
+        } catch { /* keep null = unknown */ }
+      }
+      return { source: r.url, data: pools };
+    },
   }),
   def({
     name: "onchain_top_holders",
@@ -219,7 +268,7 @@ export const TOOLS = [
   }),
   def({
     name: "onchain_pool_trades",
-    description: "Recent trades in one pool, summarised into buy/sell counts and USD volume, to judge recent sell pressure.",
+    description: "Recent trades (up to 300) in one pool: buy/sell counts and USD volume, plus clustering: unique wallets, top wallets' share of buy volume, and buys packed into the same block (a bundle sign).",
     schema: z.object({ pool: solAddress }),
     jsonSchema: poolInput,
     run: async ({ pool }, d) => {
@@ -233,6 +282,7 @@ export const TOOLS = [
           first_trade_at: trades.at(-1)?.block_timestamp, last_trade_at: trades[0]?.block_timestamp,
           buys: trades.filter((t: any) => t.kind === "buy").length, sells: trades.filter((t: any) => t.kind === "sell").length,
           buy_volume_usd: sum("buy"), sell_volume_usd: sum("sell"),
+          clustering: tradeClusters(trades),
         },
       };
     },
@@ -252,6 +302,35 @@ export const TOOLS = [
     run: async ({ address }, d) => {
       const mint = await d.rpc.mint(address);
       return { source: `${d.rpc.url} getTokenLargestAccounts(${address})`, data: { supply: mint.supply, ...(await d.rpc.largestAccounts(address, mint.supply)) } };
+    },
+  }),
+  def({
+    name: "deployer_profile",
+    description: "Who launched the token: the developer wallet CoinGecko records, its share of supply, launchpad graduation, honeypot flag, and from Solana RPC the wallet's SOL balance, how many transactions it has and when its oldest one in the last 1000 was. A brand-new or very busy launcher wallet is a risk sign.",
+    schema: z.object({ address: solAddress }),
+    jsonSchema: addressInput,
+    run: async ({ address }, d) => {
+      const r = await d.cg.onchainTokenInfo(address);
+      const a = (r.data as any)?.data?.attributes ?? {};
+      const dev: string | null = a.developer_address ?? null;
+      const base = {
+        developer_address: dev, developer_holding_pct: a.developer_holding_percentage ?? null,
+        launchpad: a.launchpad_details ?? null, is_honeypot: a.is_honeypot ?? null,
+        socials: { websites: a.websites ?? [], twitter: a.twitter_handle ?? null, telegram: a.telegram_handle ?? null, discord: a.discord_url ?? null },
+      };
+      if (!dev) return { source: r.url, data: { ...base, note: "CoinGecko records no developer wallet" } };
+      const [sigs, sol] = await Promise.all([d.rpc.signatures(dev, 1000), d.rpc.solBalance(dev)]);
+      const times = sigs.map((s) => s.blockTime).filter((t): t is number => typeof t === "number");
+      const oldest = times.length ? Math.min(...times) : null;
+      return {
+        source: `${r.url} + ${d.rpc.url} getSignaturesForAddress(${dev})`,
+        data: {
+          ...base, developer_sol_balance: sol,
+          developer_tx_count: sigs.length >= 1000 ? "1000+" : sigs.length,
+          developer_oldest_tx_seen: oldest ? new Date(oldest * 1000).toISOString() : null,
+          developer_wallet_age_days_at_least: oldest ? round((Date.now() / 1000 - oldest) / 86400, 1) : null,
+        },
+      };
     },
   }),
   def({

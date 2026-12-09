@@ -49,7 +49,13 @@ export class SolanaRpc {
       decimals,
       supply: Number(BigInt(supplyRaw)) / 10 ** decimals,
       extensions: info.extensions ?? null,
+      riskyExtensions: riskyExtensions(info.extensions),
     };
+  }
+
+  /** Recent signatures for an address, newest first. */
+  async signatures(address: string, limit = 1000): Promise<{ signature: string; blockTime: number | null }[]> {
+    return (await this.call("getSignaturesForAddress", [address, { limit }])) as { signature: string; blockTime: number | null }[];
   }
 
   /** How much of a token a wallet holds, summed over its token accounts (both token programs). */
@@ -104,4 +110,21 @@ export class SolanaRpc {
 export function round(n: number, dp: number) {
   const m = 10 ** dp;
   return Math.round(n * m) / m;
+}
+
+/** Token-2022 extensions that let someone take, freeze or block holders' tokens. */
+export function riskyExtensions(extensions: unknown): string[] {
+  if (!Array.isArray(extensions)) return [];
+  const out: string[] = [];
+  for (const e of extensions as { extension?: string; state?: Record<string, unknown> }[]) {
+    const s = e.state ?? {};
+    switch (e.extension) {
+      case "permanentDelegate": if (s.delegate) out.push(`permanent delegate ${s.delegate} can move or burn anyone's tokens`); break;
+      case "transferHook": if (s.programId) out.push(`transfer hook program ${s.programId} runs on every transfer and can block sells`); break;
+      case "nonTransferable": out.push("tokens are non-transferable"); break;
+      case "defaultAccountState": if (s.accountState === "frozen") out.push("new token accounts start frozen"); break;
+      case "pausableConfig": if (s.authority) out.push(`pause authority ${s.authority} can halt all transfers`); break;
+    }
+  }
+  return out;
 }

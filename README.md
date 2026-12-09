@@ -136,6 +136,18 @@ Set `ROOK_WEB_URL` (and `PORT`) and `rook bot` also serves a small web app:
 
 **Anchoring every alert.** When the anchor keypair exists (`rook keygen`, then fund it on devnet), every approved memo is anchored before it is sent, and its card says "fingerprint recorded on Solana". If anchoring fails the memo is still sent, without that line.
 
+## Deeper checks (no extra services)
+
+Besides the five gate checks, the agent can dig further with data Rook already has:
+
+- **Deployer profile**: the launcher wallet CoinGecko records, its share of supply, pump.fun graduation, and from Solana RPC its age, activity and SOL balance.
+- **LP lock**: share of the top pool's liquidity that is locked or burned (`locked_liquidity_percentage`).
+- **Trade clustering**: from the last 300 trades: unique wallets, top wallets' share of buy volume, and blocks with 3+ buyers (a bundle sign).
+- **Risky Token-2022 extensions**: permanent delegate, transfer hook, non-transferable, frozen-by-default, pausable. Any of these blocks "Strong early signals" and "Worth watching".
+- **Socials and community**: listed website/X/Telegram, and for listed coins CoinGecko's follower and watchlist counts.
+
+Rook does not read X itself (that needs a paid API); memos say so under Data gaps.
+
 ## Tests
 
 ```bash
