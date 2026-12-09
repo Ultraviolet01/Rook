@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { MemoResult } from "./agent.js";
 import { type ChatSettings, type Store } from "./store.js";
 import { esc, type Keyboard, type TelegramApi, type TgCallback, type TgMessage, type TgUpdate } from "./telegram.js";
@@ -22,10 +23,23 @@ export interface MemoCard {
   liquidityUsd: number | null;
   asOf: string;
   sources: { id: string; source: string }[];
+  /** Token supply read on-chain, for "you hold x% of supply". */
+  supply: number | null;
+  /** Saved memo folder name; the web app serves it at /memo/<memoId>. */
+  memoId?: string;
+  /** Set when the memo hash was anchored on Solana. */
+  anchored?: boolean;
   memoUrl?: string;
 }
 
-export function toCard(mint: string, r: MemoResult, memoUrl?: string): MemoCard {
+/** The connected wallet's position in a token, read from chain at alert time. */
+export interface Holding {
+  amount: number;
+  pctOfSupply: number | null;
+}
+
+export function toCard(mint: string, r: MemoResult, memoId?: string): MemoCard {
+  const mintAcc = r.ledger.all().filter((e) => e.tool === "solana_mint_account").at(-1)?.data as { supply?: number } | undefined;
   const token = r.ledger.all().filter((e) => e.tool === "onchain_token").at(-1)?.data as { symbol?: string } | undefined;
   const verdictLine = r.memo.match(/\*\*Verdict:?\*\*:?\s*(.+)/i)?.[1] ?? "";
   const summary = r.gate.verdict ? verdictLine.slice(r.gate.verdict.length).replace(/^[\s.:—–-]+/, "").trim() : verdictLine.trim();
@@ -41,7 +55,8 @@ export function toCard(mint: string, r: MemoResult, memoUrl?: string): MemoCard 
     liquidityUsd: securityFacts(r.ledger).liquidityUsd,
     asOf: times.at(-1) ?? new Date().toISOString(),
     sources: r.ledger.all().map((e) => ({ id: e.id, source: e.source })),
-    memoUrl,
+    supply: typeof mintAcc?.supply === "number" ? mintAcc.supply : null,
+    memoId,
   };
 }
 
@@ -58,13 +73,17 @@ export function marketLinks(mint: string): Keyboard[number] {
 }
 
 /** The memo card: verdict, check count, short reason, freshness, attribution, buttons. Evidence ids stay out of chat. */
-export function renderCard(c: MemoCard, o: { watching?: boolean } = {}): { html: string; keyboard: Keyboard } {
+export function renderCard(c: MemoCard, o: { watching?: boolean; holding?: Holding | null } = {}): { html: string; keyboard: Keyboard } {
   const head = c.verdict ? `${VERDICT_ICON[c.verdict]} ${c.verdict}` : "No verdict";
   const lines = [`<b>${esc(c.symbol)} · ${esc(head)}</b>`, esc(summarizeChecks(c.checks))];
+  if (o.holding && o.holding.amount > 0) {
+    const pct = o.holding.pctOfSupply !== null ? ` (${o.holding.pctOfSupply}% of supply)` : "";
+    lines.push(`👛 <b>You hold ${o.holding.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}${pct}</b>`);
+  }
   if (c.summary) lines.push("", esc(c.summary));
   const flagged = c.checks.filter((k) => k.status !== "pass");
   if (flagged.length) lines.push("", ...flagged.map((k) => `${k.status === "unknown" ? "?" : k.status === "fail" ? "✕" : "!"} ${esc(k.detail)}`));
-  lines.push("", "✓ Every figure matches its source", `<i>Data as of ${hhmm(c.asOf)} · Data by CoinGecko</i>`);
+  lines.push("", `✓ Every figure matches its source${c.anchored ? " · fingerprint recorded on Solana" : ""}`, `<i>Data as of ${hhmm(c.asOf)} · Data by CoinGecko</i>`);
 
   const row1: Keyboard[number] = [];
   if (c.memoUrl) row1.push({ text: "Open memo", url: c.memoUrl });
@@ -95,7 +114,7 @@ export const START_TEXT = [
 export function defaultsText(s: ChatSettings) {
   const v = s.verdicts.map((x) => `${VERDICT_ICON[x as Verdict] ?? ""} ${x}`).join(" and ");
   return [
-    `Alerts are on for ${v}${s.highRiskOnHeld ? ", plus ✕ High risk on tokens you watch" : ""}. Max ${s.maxPerHour} an hour${s.quiet ? `, quiet ${s.quiet[0]}:00–${s.quiet[1]}:00 UTC` : ""}.`,
+    `Alerts are on for ${v}${s.highRiskOnHeld ? ", plus ✕ High risk on tokens you hold or watch" : ""}. Max ${s.maxPerHour} an hour${s.quiet ? `, quiet ${s.quiet[0]}:00–${s.quiet[1]}:00 UTC` : ""}.`,
     "",
     "/settings to change · /check &lt;address&gt; to research any token · /watchlist",
   ].join("\n");
@@ -107,7 +126,7 @@ export const HELP_TEXT = [
   "/watch &lt;mint&gt; · /unwatch &lt;mint&gt; · /watchlist",
   "/settings alert settings",
   "/quiet &lt;start&gt; &lt;end&gt; quiet hours in UTC, or /quiet off",
-  "/connect link a wallet",
+  "/connect link a wallet · /unlink remove it",
 ].join("\n");
 
 const SOL_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -119,7 +138,9 @@ export interface BotDeps {
   research: (mint: string, onStep?: (step: string) => void) => Promise<MemoCard>;
   /** Current liquidity for a mint, for drain checks on watched tokens. */
   liquidity?: (mint: string) => Promise<number | null>;
-  /** Base URL of the web app; when set, cards link to <base>/memo/<mint> and /connect links to <base>/connect. */
+  /** A wallet's balance of a token, read on-chain. */
+  holding?: (owner: string, mint: string) => Promise<number>;
+  /** Base URL of the web app; when set, cards link to <base>/memo/<id> and /connect links to <base>/connect. */
   webUrl?: string;
   now?: () => number;
   log?: (line: string) => void;
@@ -156,8 +177,40 @@ export class Bot {
     return new Date(this.now()).toISOString();
   }
 
-  private memoUrl(mint: string) {
-    return this.d.webUrl ? `${this.d.webUrl.replace(/\/$/, "")}/memo/${mint}` : undefined;
+  private base() {
+    return this.d.webUrl?.replace(/\/$/, "");
+  }
+
+  private memoUrl(c: MemoCard) {
+    return this.base() && c.memoId ? `${this.base()}/memo/${encodeURIComponent(c.memoId)}` : undefined;
+  }
+
+  /** One-time, 10-minute link that ties a wallet sign-in to this chat. The chat id is never in the URL. */
+  connectUrl(chat: number): string | undefined {
+    if (!this.base()) return undefined;
+    const token = randomBytes(18).toString("base64url");
+    this.d.store.addChat(chat, this.iso());
+    this.d.store.createLinkToken(token, chat, new Date(this.now() + 10 * 60_000).toISOString());
+    return `${this.base()}/connect?t=${token}`;
+  }
+
+  private async holdingFor(chat: number, c: MemoCard): Promise<Holding | null> {
+    const wallet = this.d.store.wallet(chat);
+    if (!wallet || !this.d.holding) return null;
+    try {
+      const amount = await this.d.holding(wallet, c.mint);
+      return { amount, pctOfSupply: c.supply && c.supply > 0 ? Math.round((amount / c.supply) * 10_000) / 100 : null };
+    } catch (e) {
+      this.log(`holding for ${chat} failed: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /** Called by the web app once a wallet has signed in. */
+  async walletLinked(chat: number, address: string) {
+    await this.d.api.send(chat, `👛 Wallet ${esc(short(address))} linked. I'll tell you when a token you hold gets a High risk verdict.
+
+Rook only reads your public balances. /unlink removes it.`);
   }
 
   async handle(u: TgUpdate) {
@@ -174,7 +227,8 @@ export class Bot {
     switch (cmd) {
       case "/start": {
         store.addChat(chat, this.iso());
-        const connect = this.d.webUrl ? { text: "🔗 Connect wallet", url: `${this.d.webUrl.replace(/\/$/, "")}/connect?chat=${chat}` } : { text: "🔗 Connect wallet", callback_data: "connect" };
+        const url = this.connectUrl(chat);
+        const connect = url ? { text: "🔗 Connect wallet", url } : { text: "🔗 Connect wallet", callback_data: "connect" };
         await api.send(chat, START_TEXT, { keyboard: [[connect], [{ text: "Skip for now", callback_data: "skip" }]] });
         await api.send(chat, defaultsText(store.settings(chat)));
         return;
@@ -199,6 +253,9 @@ export class Bot {
         return this.quiet(chat, args);
       case "/connect":
         return void (await api.send(chat, this.connectText(chat)));
+      case "/unlink":
+        store.unlinkWallet(chat);
+        return void (await api.send(chat, "Wallet unlinked. Rook no longer reads its balances."));
       default:
         if (SOL_ADDRESS.test(cmd.replace(/^\//, ""))) return this.check(chat, cmd.replace(/^\//, ""), m.message_id);
         if (cmd.startsWith("/")) return void (await api.send(chat, `I don't know that command.\n\n${HELP_TEXT}`));
@@ -206,9 +263,10 @@ export class Bot {
   }
 
   private connectText(chat: number) {
-    return this.d.webUrl
-      ? `Open this link to connect your wallet. You'll only sign a message, never a transaction.\n${esc(this.d.webUrl.replace(/\/$/, ""))}/connect?chat=${chat}`
-      : "Wallet connect isn't live yet. Until then, Rook works without a wallet: alerts, /check and /watch all work.";
+    const url = this.connectUrl(chat);
+    return url
+      ? `Open this link to connect your wallet. You'll only sign a message, never a transaction. The link works once, for 10 minutes.\n${esc(url)}`
+      : "Wallet connect isn't set up on this server (ROOK_WEB_URL is empty). Rook still works without a wallet: alerts, /check and /watch.";
   }
 
   /** /check: one message that is edited from "researching" into the memo card. */
@@ -234,11 +292,11 @@ export class Bot {
           api.edit(chat, msgId, progress()).catch(() => {});
         }
       });
-      card.memoUrl ??= this.memoUrl(mint);
+      card.memoUrl ??= this.memoUrl(card);
       this.cards.set(mint, card);
       if (!card.approved) return void (await api.edit(chat, msgId, renderHeldBack(card)));
       const watching = this.d.store.watches(chat).some((w) => w.mint === mint);
-      const { html, keyboard } = renderCard(card, { watching });
+      const { html, keyboard } = renderCard(card, { watching, holding: await this.holdingFor(chat, card) });
       await api.edit(chat, msgId, html, { keyboard });
     } catch (e) {
       this.log(`check ${mint} failed: ${(e as Error).message}`);
@@ -387,15 +445,19 @@ export class Bot {
   /** Called by the scout after each gated research run. Only approved memos reach anyone. */
   async broadcast(card: MemoCard): Promise<number> {
     if (!card.approved || !card.verdict) return 0;
-    card.memoUrl ??= this.memoUrl(card.mint);
+    card.memoUrl ??= this.memoUrl(card);
     this.cards.set(card.mint, card);
     let sent = 0;
     for (const chat of this.d.store.chatIds()) {
       const s = this.d.store.settings(chat);
       const watching = this.d.store.watches(chat).some((w) => w.mint === card.mint);
-      const wanted = s.verdicts.includes(card.verdict) || (watching && card.verdict === "High risk" && s.highRiskOnHeld);
-      if (!wanted || this.d.store.isMuted(chat, card.mint) || !this.canAlert(chat, s)) continue;
-      const { html, keyboard } = renderCard(card, { watching });
+      if (this.d.store.isMuted(chat, card.mint)) continue;
+      // Balances are read only when they can change the decision or the card.
+      const holding = s.verdicts.includes(card.verdict) || card.verdict === "High risk" ? await this.holdingFor(chat, card) : null;
+      const held = Boolean(holding && holding.amount > 0);
+      const wanted = s.verdicts.includes(card.verdict) || ((watching || held) && card.verdict === "High risk" && s.highRiskOnHeld);
+      if (!wanted || !this.canAlert(chat, s)) continue;
+      const { html, keyboard } = renderCard(card, { watching, holding });
       try {
         await this.d.api.send(chat, html, { keyboard });
         this.d.store.logAlert(chat, card.mint, "memo", this.iso());

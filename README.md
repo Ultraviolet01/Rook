@@ -116,6 +116,17 @@ Commands: `/start`, `/check <mint>`, `/watch <mint>`, `/unwatch <mint>`, `/watch
 
 The bot uses long polling, so it needs no public server.
 
+## Wallet connect and web pages
+
+Set `ROOK_WEB_URL` (and `PORT`) and `rook bot` also serves a small web app:
+
+- **`/connect`: Sign in with Solana.** `/connect` in Telegram sends a one-time link that expires after 10 minutes. The link carries a random token, never the chat id. The page finds Phantom, Solflare or Backpack and asks the wallet to **sign a plain-text message** (Sign-In-With-Solana layout: domain, address, statement, nonce, issued and expiry times). The server checks the Ed25519 signature against the exact message it issued, then links the wallet to the chat. Nonces and links are single-use. No transaction is ever requested; Rook only reads public balances. `/unlink` removes the wallet.
+- **Holdings.** With a wallet linked, alerts and `/check` cards show "You hold N (x% of supply)", read with `getTokenAccountsByOwner`. A High risk verdict on a token you hold is sent even if you never watched it.
+- **`/memo/<id>`** renders the saved memo with its sources table; evidence ids link to their rows.
+- **`/proof/<id>`** recomputes the memo's SHA-256 and checks the anchoring transaction on Solana. The headline states the result of that check: unchanged, mismatch, chain unreachable, or not anchored.
+
+**Anchoring every alert.** When the anchor keypair exists (`rook keygen`, then fund it on devnet), every approved memo is anchored before it is sent, and its card says "fingerprint recorded on Solana". If anchoring fails the memo is still sent, without that line.
+
 ## Tests
 
 ```bash
@@ -143,7 +154,10 @@ src/report.ts      memo rendering, sources table, hash
 src/verdict.ts     verdict gate and the checks list
 src/bot.ts         Telegram bot: commands, memo cards, alerts, drain checks
 src/telegram.ts    minimal Telegram Bot API client
-src/run-bot.ts     runs the bot with the scout and watchlist checks
+src/run-bot.ts     runs the bot with the scout, watchlist checks, anchoring and web app
+src/web.ts         web app: wallet sign-in, memo and proof pages
+src/siws.ts        Sign in with Solana message and Ed25519 signature check
+src/markdown.ts    safe Markdown rendering for memo pages
 src/cli.ts         command line
 ```
 

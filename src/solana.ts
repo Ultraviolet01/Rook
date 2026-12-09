@@ -36,6 +36,14 @@ export class SolanaRpc {
     };
   }
 
+  /** How much of a token a wallet holds, summed over its token accounts (both token programs). */
+  async holding(owner: string, mint: string): Promise<number> {
+    const r = (await this.call("getTokenAccountsByOwner", [owner, { mint }, { encoding: "jsonParsed" }])) as {
+      value: { account: { data: { parsed?: { info?: { tokenAmount?: { uiAmount: number | null } } } } } }[];
+    };
+    return r.value.reduce((s, a) => s + (a.account.data.parsed?.info?.tokenAmount?.uiAmount ?? 0), 0);
+  }
+
   /** Top 20 token accounts and their share of supply. */
   async largestAccounts(address: string, supply: number) {
     const r = (await this.call("getTokenLargestAccounts", [address])) as {

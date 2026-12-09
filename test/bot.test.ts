@@ -45,6 +45,7 @@ function card(over: Partial<MemoCard> = {}): MemoCard {
     liquidityUsd: 84_200,
     asOf: "2026-12-09T21:40:00.000Z",
     sources: [{ id: "E1", source: "https://example.test/onchain" }],
+    supply: 1_000_000,
     ...over,
   };
 }
@@ -180,5 +181,17 @@ describe("watchlist drain alerts", () => {
     expect(drainPct(null, 5)).toBeNull();
     expect(inQuietHours({ ...DEFAULT_SETTINGS, quiet: [23, 7] }, Date.parse("2026-12-09T02:00:00Z"))).toBe(true);
     expect(inQuietHours({ ...DEFAULT_SETTINGS, quiet: [23, 7] }, Date.parse("2026-12-09T12:00:00Z"))).toBe(false);
+  });
+});
+
+describe("holders get High risk alerts", () => {
+  it("sends High risk to a chat holding the token even if not watching", async () => {
+    const api = new FakeApi();
+    const store = new Store(":memory:");
+    const bot = new Bot({ api, store, research: async () => card(), holding: async () => 12_400 });
+    await bot.handle(msg("/start"));
+    store.completeSignIn("n", "t", CHAT, "Wallet1111111111111111111111111111111111111");
+    expect(await bot.broadcast(card({ verdict: "High risk" }))).toBe(1);
+    expect(api.sent.at(-1)!.html).toContain("You hold 12,400 (1.24% of supply)");
   });
 });

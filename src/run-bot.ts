@@ -1,9 +1,14 @@
+import { existsSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { investigate } from "./agent.js";
+import { anchorHash, loadKeypair, verifyAnchor } from "./anchor.js";
 import { Bot, toCard, type MemoCard } from "./bot.js";
 import { CoinGecko } from "./coingecko.js";
 import type { Config } from "./config.js";
 import { fetchCandidates } from "./feeds.js";
-import { saveMemo } from "./report.js";
+import { memoHash, saveMemo } from "./report.js";
+import { SolanaRpc } from "./solana.js";
+import { createWeb } from "./web.js";
 import { runCycle, researchPrompt } from "./scout.js";
 import { Store } from "./store.js";
 import { TelegramClient, TelegramError } from "./telegram.js";
@@ -38,7 +43,14 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
   const webUrl = process.env.ROOK_WEB_URL || undefined;
   const log = (l: string) => console.error(`[${new Date().toISOString()}] ${l}`);
 
-  const research = async (prompt: string, mint: string, onStep?: (s: string) => void): Promise<MemoCard> => {
+  const rpc = new SolanaRpc(cfg.solanaRpc);
+  // Anchor every approved memo when a funded keypair is present (devnet by default). ROOK_ANCHOR=off disables it.
+  const anchorOn = process.env.ROOK_ANCHOR !== "off" && existsSync(cfg.anchorKeypairPath);
+  const payer = anchorOn ? await loadKeypair(cfg.anchorKeypairPath) : null;
+
+  const research = async (prompt: string, mint: string, onStep?: (s: string) => void, record = true): Promise<MemoCard> => {
+    // Scout runs are recorded by runCycle; /check runs are recorded here.
+    const runId = record ? store.startRun(mint, "check", new Date().toISOString()) : null;
     const seen = new Set<string>();
     const r = await investigate(prompt, cfg, {
       onEvent: (e) => {
@@ -49,8 +61,20 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         if (e.type === "repair") onStep?.("Checking every figure against its source");
       },
     });
-    saveMemo(mint, r);
-    return toCard(mint, r);
+    const { dir, report, evidence } = saveMemo(mint, r);
+    const card = toCard(mint, r, basename(dir));
+    if (payer && card.approved) {
+      try {
+        const hash = memoHash(report, evidence);
+        const signature = await anchorHash(hash, cfg.anchorRpc, payer);
+        writeFileSync(join(dir, "anchor.json"), JSON.stringify({ signature, hash, rpc: cfg.anchorRpc }, null, 2));
+        card.anchored = true;
+      } catch (e) {
+        log(`anchoring ${mint} failed: ${(e as Error).message}`); // the memo is still sent, just without the proof line
+      }
+    }
+    if (runId !== null) store.finishRun(runId, new Date().toISOString(), { status: "done", verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: dir, issues: r.issues.length });
+    return card;
   };
 
   const bot = new Bot({
@@ -59,6 +83,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
     webUrl,
     log,
     research: (mint, onStep) => research(mint, mint, onStep),
+    holding: (owner, mint) => rpc.holding(owner, mint),
     liquidity: async (mint) => {
       const r = await cg.onchainToken(mint);
       const v = Number((r.data as any)?.data?.attributes?.total_reserve_in_usd);
@@ -92,10 +117,10 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         fetch: () => fetchCandidates(cg),
         log,
         research: async (c, d) => {
-          const card = await research(researchPrompt(c, d), c.mint);
+          const card = await research(researchPrompt(c, d), c.mint, undefined, false);
           const sent = await bot.broadcast(card);
           log(`${card.symbol}: ${card.verdict ?? "no verdict"} · ${card.approved ? `sent to ${sent} chat(s)` : "held back by gate"}`);
-          return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: "", issues: 0 };
+          return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: card.memoId ? join("memos", card.memoId) : "", issues: 0 };
         },
       });
     });
@@ -105,6 +130,19 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
     if (r.checked) log(`watchlist: checked ${r.checked} token(s), ${r.alerts} drain alert(s)`);
   });
 
+  if (webUrl) {
+    const port = Number(process.env.PORT ?? 8787);
+    createWeb({
+      store,
+      origin: webUrl,
+      botUrl: process.env.ROOK_BOT_URL || undefined,
+      onWalletLinked: (chat, address) => bot.walletLinked(chat, address),
+      verifyAnchor,
+    }).listen(port, () => log(`web app on :${port} (public URL ${webUrl})`));
+  } else {
+    log("ROOK_WEB_URL is empty: wallet connect and memo pages are off");
+  }
+  log(`anchoring ${payer ? `on (${cfg.anchorRpc})` : "off (no keypair; run rook keygen)"}`);
   log(`Rook bot running${opts.scout ? " with scout" : ""}. Ctrl+C to stop.`);
   let offset = 0;
   while (!stop) {

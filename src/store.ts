@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS alerts (
   id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, mint TEXT NOT NULL, kind TEXT NOT NULL, sent_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_chat ON alerts (chat_id, sent_at);
+CREATE TABLE IF NOT EXISTS link_tokens (token TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sign_ins (
+  nonce TEXT PRIMARY KEY, token TEXT NOT NULL, address TEXT NOT NULL, message TEXT NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS idx_sightings_mint ON sightings (mint, seen_at);
 `;
 
@@ -192,6 +196,61 @@ export class Store {
     return this.db
       .prepare("SELECT started_at, verdict, approved, memo_dir FROM research_runs WHERE mint = ? AND status = 'done' ORDER BY started_at DESC LIMIT 1")
       .get(mint) as never;
+  }
+
+  // ---- Wallet linking (Sign in with Solana) ----
+
+  createLinkToken(token: string, chatId: number, expiresAt: string) {
+    this.db.prepare("INSERT INTO link_tokens (token, chat_id, expires_at) VALUES (?, ?, ?)").run(token, chatId, expiresAt);
+  }
+
+  /** The chat a link token belongs to, if it exists, is unused and has not expired. */
+  linkToken(token: string, nowIso: string): { chatId: number } | { error: "invalid" | "expired" | "used" } {
+    const row = this.db.prepare("SELECT chat_id, expires_at, used FROM link_tokens WHERE token = ?").get(token) as
+      | { chat_id: number; expires_at: string; used: number }
+      | undefined;
+    if (!row) return { error: "invalid" };
+    if (row.used) return { error: "used" };
+    if (row.expires_at < nowIso) return { error: "expired" };
+    return { chatId: Number(row.chat_id) };
+  }
+
+  saveSignIn(nonce: string, token: string, address: string, message: string, expiresAt: string) {
+    this.db.prepare("INSERT INTO sign_ins (nonce, token, address, message, expires_at) VALUES (?, ?, ?, ?, ?)").run(nonce, token, address, message, expiresAt);
+  }
+
+  signIn(nonce: string): { token: string; address: string; message: string; expires_at: string; used: number } | undefined {
+    return this.db.prepare("SELECT token, address, message, expires_at, used FROM sign_ins WHERE nonce = ?").get(nonce) as never;
+  }
+
+  /** Mark the nonce and link token used and attach the wallet to the chat, all at once. */
+  completeSignIn(nonce: string, token: string, chatId: number, address: string) {
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("UPDATE sign_ins SET used = 1 WHERE nonce = ?").run(nonce);
+      this.db.prepare("UPDATE link_tokens SET used = 1 WHERE token = ?").run(token);
+      this.db.prepare("UPDATE chats SET wallet = ? WHERE chat_id = ?").run(address, chatId);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  wallet(chatId: number): string | null {
+    const row = this.db.prepare("SELECT wallet FROM chats WHERE chat_id = ?").get(chatId) as { wallet: string | null } | undefined;
+    return row?.wallet ?? null;
+  }
+
+  unlinkWallet(chatId: number) {
+    this.db.prepare("UPDATE chats SET wallet = NULL WHERE chat_id = ?").run(chatId);
+  }
+
+  /** Latest research run that produced a saved memo, by memo folder name. */
+  runByMemoId(memoId: string): { mint: string; memo_dir: string; verdict: string | null; approved: number | null } | undefined {
+    return this.db
+      .prepare("SELECT mint, memo_dir, verdict, approved FROM research_runs WHERE memo_dir LIKE ? ORDER BY started_at DESC LIMIT 1")
+      .get(`%${memoId}`) as never;
   }
 
   close() {
