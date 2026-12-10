@@ -11,6 +11,7 @@ import { SolanaRpc } from "./solana.js";
 import { createWeb } from "./web.js";
 import { cached } from "./overview.js";
 import { analyzeWallet } from "./wallet.js";
+import { costBasis, summarize } from "./pnl.js";
 import { runCycle, researchPrompt } from "./scout.js";
 import { Store } from "./store.js";
 import { TelegramClient, TelegramError } from "./telegram.js";
@@ -80,7 +81,14 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
   };
 
   // Wallet analytics are cached for a minute: they price the whole wallet.
-  const analyze = cached(60_000, (owner) => analyzeWallet(owner, { rpc, cg, verdicts: (m) => store.latestVerdicts(m) }));
+  const basisFor = cached(10 * 60_000, async (owner) => costBasis(owner, await analyzeWallet(owner, { rpc, cg, verdicts: (m) => store.latestVerdicts(m) }), { rpc, cg }));
+  const analyze = cached(60_000, async (owner) => {
+    const a = await analyzeWallet(owner, { rpc, cg, verdicts: (m) => store.latestVerdicts(m) });
+    const basis = await basisFor(owner).catch(() => new Map());
+    for (const h of a.holdings) { const b = basis.get(h.mint); if (b) h.cost = b; }
+    a.pnl = summarize(a, basis);
+    return a;
+  });
 
   const bot = new Bot({
     api,

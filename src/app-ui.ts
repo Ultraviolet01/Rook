@@ -1,11 +1,10 @@
 /**
  * The web app at /overview: onboarding (connect wallet → consent to scan → scanning animation) over a
- * blurred app, then the overview. Placeholder overview layout until the final app designs land.
+ * blurred app, then the app: Portfolio (main screen), Alerts, Activity and Settings, from the Lift designs.
  */
 import type { Overview } from "./overview.js";
 import { esc, shell } from "./ui.js";
 
-const usd = (n: number | null | undefined) => (n === null || n === undefined ? "–" : `$${n.toLocaleString("en-US", { maximumFractionDigits: n >= 100 ? 0 : 2 })}`);
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 export type AppState = "connect" | "consent" | "ready";
@@ -37,66 +36,143 @@ background:conic-gradient(from 0deg,#b9a6ff,#7aa2ff,#4ade80,#f5b544,#b9a6ff);ani
 .steps div.on{color:var(--text)}.steps div.on i{border-color:var(--violet);border-top-color:transparent;animation:spin .8s linear infinite}
 .steps div.done{color:var(--muted)}.steps div.done i{border:0;background:var(--green);mask:none}
 @media (prefers-reduced-motion:reduce){.orb,.shimmer,.steps div.on i{animation:none}}
-/* overview */
-.ov{padding:8px 0 48px}
-.ov h1{font:400 48px/1 "Instrument Serif",Georgia,serif;margin:6px 0 4px}
-.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:16px;margin-top:20px}
-.panel{padding:22px 24px}
-.panel h3{font:400 26px "Instrument Serif",Georgia,serif;margin-bottom:10px}
-.big{font:600 44px "JetBrains Mono",monospace;letter-spacing:-.02em}
-.row{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.05);font-size:15px}
-.row:last-child{border:0}.row a{color:var(--violet);text-decoration:none}
+/* app: Lift Portfolio / Settings */
+.ov{padding-top:8px;padding-bottom:120px;max-width:760px;margin:0 auto}
+.ov h1{font:400 56px/1 "Instrument Serif",Georgia,serif;margin:10px 0 6px}
+.sub{color:var(--muted);font-size:16px;margin-bottom:22px}
+.sec{font:500 13px "JetBrains Mono",monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:30px 0 12px}
+.total{padding:24px 26px}
+.total .top{display:flex;justify-content:space-between;align-items:baseline;font:500 13px "JetBrains Mono",monospace;letter-spacing:.1em;color:var(--muted)}
+.total .num{font:600 46px/1.1 "JetBrains Mono",monospace;letter-spacing:-.02em;margin:10px 0 14px}
+.pnl{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:10px;border-top:1px solid rgba(255,255,255,.07);padding-top:14px}
+.pnl>span{white-space:nowrap}.pnl b{white-space:nowrap;font:600 22px "JetBrains Mono",monospace}
+.up{color:var(--green)}.dn{color:var(--red)}
+.note{font-size:12.5px;color:var(--dim);margin-top:8px}
+.hold{display:grid;grid-template-columns:44px 1fr auto;gap:4px 16px;padding:18px 20px;margin-bottom:12px;align-items:start}
+.ic{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font:700 15px Inter,sans-serif;border:2px solid var(--c,#8b8b94);color:var(--c,#d4d4d8);background:#0c0c0f;grid-row:span 3}
+.hold .sym{font:600 19px Inter,sans-serif}.hold .val{font:500 19px "JetBrains Mono",monospace;text-align:right}
+.hold .amt{font:14px "JetBrains Mono",monospace;color:var(--muted)}.hold .gain{font:500 14px "JetBrains Mono",monospace;text-align:right}
+.hold .foot{grid-column:2/4;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}
+.vchip{display:inline-flex;gap:10px;align-items:center;padding:6px 14px;border-radius:12px;font:600 14px Inter,sans-serif;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
+.vchip i{font-style:normal;padding-right:10px;border-right:1px solid color-mix(in srgb,var(--c) 50%,transparent)}
+.lnk{color:var(--violet);font:600 15px Inter,sans-serif;text-decoration:none;white-space:nowrap}.lnk.off{color:var(--dim);font-weight:500}
+.paid{font-size:13px;color:var(--muted)}
+.group{padding:0 22px}.group .it{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:18px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:17px}
+.group .it:last-child{border:0}.group .btn{white-space:nowrap}.group .it small{display:block;color:var(--muted);font-size:13.5px;margin-top:3px}
+.group .val{font:15px "JetBrains Mono",monospace;color:var(--muted)}
+.sw{appearance:none;width:52px;height:30px;border-radius:15px;background:#3f3f46;position:relative;cursor:pointer;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw:checked{background:var(--violet)}.sw:checked::after{transform:translateX(22px)}.sw:disabled{opacity:.4;cursor:not-allowed}
+.save{width:100%;margin-top:26px;padding:18px;border-radius:28px;font-size:18px}
+.empty{padding:22px;color:var(--muted)}
 .sk{height:14px;border-radius:7px;background:#232328;margin:12px 0}
-@media (max-width:900px){.grid{grid-template-columns:1fr}}`;
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;justify-content:center;gap:6px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(14,14,17,.92);backdrop-filter:blur(12px);border-top:1px solid rgba(255,255,255,.07)}
+.tabs a{flex:1;max-width:150px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;border-radius:16px;color:var(--muted);text-decoration:none;font:500 13px Inter,sans-serif}
+.tabs a svg{width:22px;height:22px}.tabs a.on{color:var(--text);font-weight:600}.tabs a.on svg{color:var(--violet)}.tabs a.on span.pill{background:color-mix(in srgb,var(--violet) 18%,transparent)}
+.tabs span.pill{padding:4px 18px;border-radius:14px;display:grid}
+[data-tab][hidden]{display:none}
+@media (min-width:900px){.tabs{top:14px;bottom:auto;left:50%;right:auto;transform:translateX(-50%);border:1px solid rgba(255,255,255,.08);border-radius:22px;padding:6px;background:rgba(22,22,25,.9)}
+.tabs a{flex-direction:row;padding:8px 16px;max-width:none;gap:8px}.tabs a svg{width:18px;height:18px}.tabs span.pill{padding:0;background:none!important}.tabs a.on{background:color-mix(in srgb,var(--violet) 16%,transparent)}
+.ov{padding-bottom:60px;padding-top:56px;max-width:1040px}.hold-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}}`;
 
-/** Skeleton shown behind the connect step: the shape of the app, no data. */
-const SKELETON = `<div class="wrap ov"><div class="label">Overview</div><h1>Your Rook</h1>
-<div class="grid"><div class="card panel"><h3>Portfolio</h3><div class="big">$ ——</div><div class="sk" style="width:60%"></div><div class="sk"></div><div class="sk" style="width:80%"></div><div class="sk" style="width:70%"></div></div>
-<div class="card panel"><h3>Watching</h3><div class="sk"></div><div class="sk" style="width:75%"></div><div class="sk" style="width:55%"></div></div></div>
-<div class="grid"><div class="card panel"><h3>Recent memos</h3><div class="sk"></div><div class="sk" style="width:65%"></div><div class="sk" style="width:85%"></div></div>
-<div class="card panel"><h3>Rook, last 24h</h3><div class="sk"></div><div class="sk" style="width:50%"></div></div></div></div>`;
+const ICONS: Record<string, string> = {
+  alerts: `<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>`,
+  activity: `<path d="M3 12h4l3-8 4 16 3-8h4"/>`,
+  portfolio: `<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 6V4h8v2M3 12h18"/>`,
+  settings: `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>`,
+};
+const TABS = ["alerts", "activity", "portfolio", "settings"] as const;
+const tabBar = (on: string) =>
+  `<nav class="tabs" aria-label="App">${TABS.map((t) => `<a href="#${t}" data-go="${t}"${t === on ? ' class="on" aria-current="page"' : ""}><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[t]}</svg></span>${t[0].toUpperCase() + t.slice(1)}</a>`).join("")}</nav>`;
 
-function overviewBody(o: Overview) {
+/** Skeleton shown behind onboarding: the shape of the Portfolio screen, no data. */
+const SKELETON = `<div class="wrap ov"><h1>Portfolio</h1><p class="sub">Connect a wallet to begin</p>
+<div class="card lift total"><div class="top"><span>TOTAL VALUE</span></div><div class="num">$ ——</div><div class="sk" style="width:55%"></div></div>
+<div class="sec">Holdings</div>${[70, 55, 80].map((w) => `<div class="card hold"><div class="ic"></div><div><div class="sk" style="width:${w}%"></div></div><div></div></div>`).join("")}</div>${tabBar("portfolio")}`;
+
+const TONE: Record<string, string> = { "High risk": "t-red", "Interesting but wait": "t-amber", "Worth watching": "t-blue", "Strong early signals": "t-green" };
+const RANK: Record<string, number> = { "High risk": 1, "Interesting but wait": 2, "Worth watching": 3, "Strong early signals": 4 };
+const ICON_TONE = ["t-red", "t-blue", "t-amber", "t-violet", "t-green"];
+const compact = (n: number) => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}K` : `${+n.toFixed(n >= 1 ? 2 : 4)}`);
+const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const signed = (n: number) => `${n >= 0 ? "+" : "−"}${money(Math.abs(n))}`;
+const pct = (n: number | null) => (n === null ? "" : ` (${n >= 0 ? "+" : "−"}${Math.abs(n)}%)`);
+const ago = (iso: string) => {
+  const m = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
+};
+
+function portfolioTab(o: Overview) {
   const a = o.wallet.analytics;
   const scan = o.settings.walletScan;
-  const portfolio = !o.wallet.address
-    ? `<p class="m">No wallet linked.</p>`
-    : scan === "skipped" || scan === "pending"
-      ? `<p class="m">You skipped the holdings scan, so Rook hasn't read this wallet's balances.</p><button class="btn primary sm" style="margin-top:14px" data-open-consent type="button">Scan my wallet</button>`
-      : o.wallet.error
-        ? `<p class="err">${esc(o.wallet.error)}</p>`
-        : a
-          ? `<div class="big">${usd(a.totalUsd)}</div>
-<p class="m" style="margin:4px 0 12px">${a.change24hPct !== null ? `<span class="${a.change24hPct >= 0 ? "up" : "dn"} mono">${a.change24hPct >= 0 ? "+" : ""}${a.change24hPct}%</span> 24h · ` : ""}${a.tokenCount} tokens · top holding ${a.concentration.topHoldingPct ?? 0}%</p>
-${a.risk.highRiskPct ? `<div class="card tint t-red" style="padding:10px 14px;margin-bottom:10px">✕ ${a.risk.highRiskPct}% is in tokens Rook rated High risk</div>` : ""}
-${a.holdings.slice(0, 8).map((h) => `<div class="row"><span>${esc(h.symbol ?? short(h.mint))}${h.verdict ? ` <span class="m" style="font-size:13px">· ${esc(h.verdict)}</span>` : ""}</span><span class="mono">${usd(h.valueUsd)}</span></div>`).join("")}
-<p class="m" style="font-size:12px;margin-top:10px">Balances from Solana · prices by CoinGecko</p>`
-          : `<p class="m">No holdings data.</p>`;
-  const list = (rows: string[], empty: string) => (rows.length ? rows.join("") : `<p class="m">${empty}</p>`);
+  const head = `<h1>Portfolio</h1><p class="sub">Read-only · ${o.wallet.address ? "wallet linked" : "no wallet"}</p>`;
+  if (!o.wallet.address) return head + `<div class="card empty">No wallet linked.</div>`;
+  if (scan === "skipped" || scan === "pending")
+    return head + `<div class="card lift total"><p class="m">You skipped the holdings scan, so Rook hasn't read this wallet. Turn it on to see what you hold and how it's doing.</p><button class="btn primary" style="margin-top:16px" data-open-consent type="button">Scan my wallet</button></div>`;
+  if (o.wallet.error) return head + `<div class="card tint t-red empty">${esc(o.wallet.error)}</div>`;
+  if (!a) return head + `<div class="card empty">No holdings data yet.</div>`;
+  const memoFor = new Map<string, string>();
+  for (const m of o.memos) if (m.memoId && m.approved !== false && !memoFor.has(m.mint)) memoFor.set(m.mint, m.memoId);
+  const p = a.pnl;
+  const ch = a.change24hPct;
+  const total = `<div class="card lift total"><div class="top"><span>TOTAL VALUE</span>${ch !== null ? `<span class="${ch >= 0 ? "up" : "dn"}">${ch >= 0 ? "+" : "−"}${Math.abs(ch)}% 24h</span>` : ""}</div>
+<div class="num">${money(a.totalUsd)}</div>
+<div class="pnl"><span class="m">Unrealized profit</span>${p && p.pnlUsd !== null ? `<b class="${p.pnlUsd >= 0 ? "up" : "dn"}">${signed(p.pnlUsd)}<span style="font-size:15px">${pct(p.pnlPct)}</span></b>` : `<span class="m mono">–</span>`}</div>
+<p class="note">${p && p.pnlUsd !== null ? `Since you bought, on ${p.coveredPct}% of your holdings · paid ${money(p.costUsd ?? 0)} · an estimate from on-chain history` : "Rook couldn't trace what you paid yet. Profit shows once your buys are found on-chain."}</p></div>`;
+  const rows = a.holdings.filter((h) => (h.valueUsd ?? 0) >= 0.01).slice(0, 12).map((h, i) => {
+    const sym = h.symbol ?? h.mint.slice(0, 4);
+    const tone = h.verdict ? TONE[h.verdict] : "";
+    const c = h.cost;
+    const gain = c?.status === "complete" && c.pnlUsd !== null ? `<div class="gain ${c.pnlUsd >= 0 ? "up" : "dn"}">${signed(c.pnlUsd)}${pct(c.pnlPct)}</div>` : `<div class="gain m">${h.mint.startsWith("So1111") ? "" : c?.status === "partial" ? "history incomplete" : "cost unknown"}</div>`;
+    const paid = c?.status === "complete" && c.costUsd !== null ? `<span class="paid">Paid ${money(c.costUsd)}</span>` : "<span></span>";
+    const memo = memoFor.get(h.mint);
+    const link = memo ? `<a class="lnk" href="/memo/${encodeURIComponent(memo)}">Memo ›</a>` : h.mint.startsWith("So1111") ? "" : `<span class="lnk off">Not researched yet</span>`;
+    const chip = h.verdict ? `<span class="vchip ${tone}"><i>${RANK[h.verdict]}</i>${esc(h.verdict)}</span>` : paid;
+    return `<div class="card hold ${tone ? `tint ${tone}` : ""}"><div class="ic ${ICON_TONE[i % ICON_TONE.length]}">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>
+<div><div class="sym">${esc(sym)}</div><div class="amt">${compact(h.amount)}</div></div><div><div class="val">${h.valueUsd === null ? "–" : money(h.valueUsd)}</div>${gain}</div>
+<div class="foot">${chip}${h.verdict ? paid : ""}${link}</div></div>`;
+  });
+  return head + total + `<div class="sec">Holdings</div><div class="hold-grid">${rows.join("") || `<div class="card empty">Nothing priced in this wallet.</div>`}</div>
+<p class="note">${a.tokenCount} tokens · ${a.unpricedCount} without a price · balances from Solana, prices by CoinGecko</p>`;
+}
+
+function alertsTab(o: Overview) {
+  const rows = o.alerts.map((x) => `<div class="it"><span>${esc(x.symbol ?? x.mint.slice(0, 6))}<small>${esc(x.kind)}</small></span><span class="val">${ago(x.sentAt)}</span></div>`);
+  return `<h1>Alerts</h1><p class="sub">${o.telegram.connected ? "Also sent to your Telegram" : "Connect Telegram in Settings to get these as messages"}</p>
+<div class="card group">${rows.join("") || `<div class="it"><span class="m">No alerts yet.</span></div>`}</div>
+<div class="sec">Watching</div><div class="card group">${o.watchlist.map((w) => `<div class="it"><span>${esc(w.symbol ?? w.mint.slice(0, 6))}</span><span class="val">${esc(w.verdict ?? "not researched")}</span></div>`).join("") || `<div class="it"><span class="m">Nothing watched yet.</span></div>`}</div>`;
+}
+
+function activityTab(o: Overview) {
   const s = o.scout.last24h;
-  return `<div class="wrap ov"><div class="label">Overview${o.wallet.address ? ` · ${esc(short(o.wallet.address))}` : ""}</div><h1>Your Rook</h1>
-<div class="grid">
-  <div class="card lift panel"><h3>Portfolio</h3>${portfolio}</div>
-  <div class="card panel"><h3>Watching</h3>${list(o.watchlist.map((w) => `<div class="row"><span>${esc(w.symbol ?? short(w.mint))}</span><span class="m">${esc(w.verdict ?? "not researched")}</span></div>`), o.telegram.connected ? "Nothing watched yet. Tap 👁 Watch on any memo in Telegram." : "Nothing watched yet. Connect Telegram in Settings to watch tokens and get alerts.")}</div>
-</div>
-<div class="grid">
-  <div class="card panel"><h3>Recent memos</h3>${list(o.memos.slice(0, 8).map((m) => `<div class="row"><span>${m.memoId ? `<a href="/memo/${encodeURIComponent(m.memoId)}">${esc(m.symbol ?? short(m.mint))}</a>` : esc(m.symbol ?? short(m.mint))}</span><span class="m">${esc(m.verdict ?? m.status)}${m.approved === false ? " · held back" : ""}</span></div>`), "No memos yet.")}</div>
-  <div class="card panel"><h3>Rook, last 24h</h3>
-    <div class="row"><span class="m">Tokens seen</span><span class="mono">${s.tokensSeen}</span></div>
-    <div class="row"><span class="m">Passed triage</span><span class="mono">${s.passedTriage}</span></div>
-    <div class="row"><span class="m">Researched</span><span class="mono">${s.researched}</span></div>
-    <div class="row"><span class="m">Approved · held back</span><span class="mono">${s.approved} · ${s.heldBack}</span></div>
-  </div>
-</div>
-<div class="label" style="margin-top:32px" id="settings">Settings</div>
-<div class="grid"><div class="card panel">
-  <div class="row"><span><b>Telegram</b><br><span class="m" style="font-size:14px">${o.telegram.connected ? "Connected. Alerts arrive in your Telegram chat." : "Connect Telegram to get Rook's alerts as messages."}</span></span>
-  <span>${o.telegram.connected ? `<span class="chip t-green">✓ Connected</span>` : `<button class="btn primary sm" id="tg" type="button">Connect Telegram</button>`}</span></div>
-  <div class="row"><span><b>Holdings scan</b><br><span class="m" style="font-size:14px">${o.settings.walletScan === "skipped" || o.settings.walletScan === "pending" ? "Off. Rook isn't reading your balances." : "On. Rook reads your public balances."}</span></span>
-  <span>${o.settings.walletScan === "skipped" || o.settings.walletScan === "pending" ? `<button class="btn ghost sm" data-open-consent type="button">Turn on</button>` : `<button class="btn ghost sm" id="scanoff" type="button">Turn off</button>`}</span></div>
-  <p class="err" id="tgerr" hidden></p>
-</div><div></div></div>
-<button class="btn ghost sm" id="signout" type="button" style="margin-top:24px">Sign out</button></div>`;
+  const stat = (k: string, v: string | number) => `<div class="it"><span>${k}</span><span class="val">${v}</span></div>`;
+  return `<h1>Activity</h1><p class="sub">What Rook did in the last 24 hours</p>
+<div class="card group">${stat("Tokens seen", s.tokensSeen)}${stat("Passed triage", s.passedTriage)}${stat("Researched", s.researched)}${stat("Approved · held back", `${s.approved} · ${s.heldBack}`)}</div>
+<div class="sec">Recent memos</div><div class="card group">${o.memos.slice(0, 10).map((m) => `<div class="it"><span>${m.memoId ? `<a class="lnk" href="/memo/${encodeURIComponent(m.memoId)}">${esc(m.symbol ?? m.mint.slice(0, 6))}</a>` : esc(m.symbol ?? m.mint.slice(0, 6))}<small>${esc(m.verdict ?? m.status)}${m.approved === false ? " · held back" : ""}</small></span><span class="val">${ago(m.startedAt)}</span></div>`).join("") || `<div class="it"><span class="m">No memos yet.</span></div>`}</div>`;
+}
+
+function settingsTab(o: Overview) {
+  const st = o.settings;
+  const scanOn = !(st.walletScan === "skipped" || st.walletScan === "pending");
+  const sw = (name: string, on: boolean, disabled = false) => `<input class="sw" type="checkbox" role="switch" name="${esc(name)}"${on ? " checked" : ""}${disabled ? " disabled" : ""}>`;
+  return `<h1>Settings</h1><form id="settingsForm">
+<div class="sec">Alerts to</div><div class="card group">
+<div class="it"><span>Telegram<small>${o.telegram.connected ? "Connected. Alerts arrive in your chat." : "Connect to get Rook's alerts as messages."}</small></span>${o.telegram.connected ? `<span class="val up">Connected ✓</span>` : `<button class="btn primary sm" id="tg" type="button">Connect ›</button>`}</div></div>
+<p class="err" id="tgerr" hidden></p>
+<div class="sec">Verdicts that alert</div><div class="card group">
+${["Strong early signals", "Worth watching", "Interesting but wait", "High risk"].map((v) => `<label class="it"><span>${v}</span>${sw(`v:${v}`, st.verdicts.includes(v))}</label>`).join("")}</div>
+<div class="sec">Your wallet</div><div class="card group">
+<label class="it"><span>Holdings scan<small>Rook reads your public balances and traces what you paid</small></span>${sw("scan", scanOn)}</label>
+<label class="it"><span>Watch my holdings<small>${o.telegram.connected ? "Alert me if a token I hold drains liquidity or turns High risk" : "Needs Telegram connected"}</small></span>${sw("watchHoldings", st.watchHoldings && o.telegram.connected, !o.telegram.connected || !scanOn)}</label>
+<label class="it"><span>High risk on tokens I hold<small>Always on unless you turn it off</small></span>${sw("highRiskOnHeld", st.highRiskOnHeld)}</label></div>
+<p class="err" id="serr" hidden></p>
+<button class="btn primary save" type="submit" id="save">Save changes</button>
+<button class="btn ghost" id="signout" type="button" style="width:100%;margin-top:12px">Sign out</button></form>`;
+}
+
+function overviewBody(o: Overview) {
+  const tab = (name: string, html: string) => `<section data-tab="${name}"${name === "portfolio" ? "" : " hidden"}>${html}</section>`;
+  return `<div class="wrap ov">${tab("portfolio", portfolioTab(o))}${tab("alerts", alertsTab(o))}${tab("activity", activityTab(o))}${tab("settings", settingsTab(o))}</div>${tabBar("portfolio")}`;
 }
 
 const CONNECT = `<div class="card lift modal" role="dialog" aria-modal="true" aria-labelledby="mt">
@@ -112,7 +188,7 @@ const CONSENT = `<section data-step="consent" hidden><div class="label" style="c
 <p>Rook will read your wallet's public balances to see what you hold, price them, and check each token against its research. It never moves funds.</p>
 <button class="btn primary" id="allow" type="button">Continue</button><button class="btn ghost" id="skip" type="button">Skip for now</button></section>
 <section data-step="scan" hidden><div class="think"><div class="orb"></div><div class="shimmer" id="scantext">Scanning your wallet…</div>
-<div class="steps"><div data-s="0"><i></i>Reading balances from Solana</div><div data-s="1"><i></i>Pricing tokens with CoinGecko</div><div data-s="2"><i></i>Matching Rook's verdicts</div><div data-s="3"><i></i>Measuring concentration and risk</div></div></div></section>`;
+<div class="steps"><div data-s="0"><i></i>Reading balances from Solana</div><div data-s="1"><i></i>Pricing tokens with CoinGecko</div><div data-s="2"><i></i>Matching Rook's verdicts</div><div data-s="3"><i></i>Tracing what you paid</div><div data-s="4"><i></i>Working out your profit</div></div></div></section>`;
 
 const JS = `
 const $=(id)=>document.getElementById(id);
@@ -151,13 +227,19 @@ document.addEventListener('click',(e)=>{
   const t=e.target;
   if(t.id==='allow')scan();
   if(t.id==='skip')post('/api/scan',{allow:false}).finally(()=>location.reload());
-  if(t.id==='scanoff')post('/api/scan',{allow:false}).finally(()=>location.reload());
   if(t.id==='tg'){const w=window.open('','_blank');post('/api/telegram/connect').then((j)=>{if(j.connected)return location.reload();if(w)w.location=j.url;else location.href=j.url;t.textContent='Waiting for Telegram…';t.disabled=true;
     const poll=setInterval(async()=>{const o=await fetch('/api/overview',{cache:'no-store'}).then((r)=>r.json()).catch(()=>null);if(o&&o.telegram&&o.telegram.connected){clearInterval(poll);location.reload();}},2500);
   }).catch((e)=>{if(w)w.close();$('tgerr').hidden=false;$('tgerr').textContent=e.message;});}
   if(t.id==='signout')fetch('/api/logout',{method:'POST'}).then(()=>location.reload());
   if(t.closest&&t.closest('[data-open-consent]')){document.body.classList.add('blurred');$('veil').hidden=false;step('consent');}
 });
+function showTab(n){if(!document.querySelector('[data-tab="'+n+'"]'))n='portfolio';for(const el of document.querySelectorAll('[data-tab]'))el.hidden=el.dataset.tab!==n;for(const a of document.querySelectorAll('.tabs a')){const on=a.dataset.go===n;a.classList.toggle('on',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}scrollTo(0,0);}
+addEventListener('hashchange',()=>showTab(location.hash.slice(1)));if(location.hash)showTab(location.hash.slice(1));
+const sf=$('settingsForm');if(sf)sf.addEventListener('submit',async(e)=>{e.preventDefault();const f=new FormData(sf);const btn=$('save');
+  const verdicts=[...sf.querySelectorAll('input[name^="v:"]')].filter((i)=>i.checked).map((i)=>i.name.slice(2));
+  btn.disabled=true;btn.textContent='Saving…';$('serr').hidden=true;
+  try{await post('/api/settings',{verdicts,scan:f.has('scan'),watchHoldings:f.has('watchHoldings'),highRiskOnHeld:f.has('highRiskOnHeld')});btn.textContent='Saved ✓';setTimeout(()=>{location.hash='settings';location.reload();},600);}
+  catch(err){btn.disabled=false;btn.textContent='Save changes';$('serr').hidden=false;$('serr').textContent=err.message;}});
 let tries=0;(function wait(){if(providers().length||++tries>15)return initConnect();setTimeout(wait,100);})();
 `;
 

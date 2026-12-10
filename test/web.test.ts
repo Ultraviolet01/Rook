@@ -188,5 +188,14 @@ describe("web app onboarding (no Telegram)", () => {
     // Settings offers Connect Telegram; without a bot configured the server says so.
     expect(await (await get("/overview")).text()).toContain("Connect Telegram");
     expect((await post("/api/telegram/connect", {})).status).toBe(503);
+
+    // Settings: verdict toggles save; watching holdings needs Telegram.
+    expect((await post("/api/settings", { verdicts: ["High risk", "Worth watching"] })).status).toBe(200);
+    const ov = await (await get("/api/overview")).json() as any;
+    expect(ov.settings.verdicts).toEqual(["Worth watching", "High risk"]);
+    expect((await post("/api/settings", { verdicts: ["Moon"] })).status).toBe(400);
+    expect((await post("/api/settings", { watchHoldings: true })).status).toBe(400);
+    await post("/api/settings", { scan: false });
+    expect((await (await get("/api/overview")).json() as any).settings.walletScan).toBe("skipped");
   });
 });

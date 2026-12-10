@@ -8,6 +8,7 @@ import { memoHash } from "./report.js";
 import { isSolanaAddress, newNonce, SIGN_IN_TTL_MS, signInMessage, verifySignature } from "./siws.js";
 import { buildOverview, type Overview } from "./overview.js";
 import type { Store } from "./store.js";
+import { VERDICTS } from "./verdict.js";
 import type { Evidence } from "./evidence.js";
 import type { WalletAnalytics } from "./wallet.js";
 
@@ -241,6 +242,27 @@ export function createWeb(d: WebDeps): Server {
       s.walletScan = b.allow === true ? "allowed" : "skipped";
       d.store.setSettings(chat, s);
       return json(res, 200, { ok: true, scan: s.walletScan });
+    }
+
+    // Settings from the web app's Settings screen.
+    if (req.method === "POST" && path === "/api/settings") {
+      const chat = sessionChat();
+      if (chat === null) return json(res, 401, { error: "Sign in first." });
+      const b = await readJson(req);
+      const s = d.store.settings(chat);
+      if (Array.isArray(b.verdicts)) {
+        if (!b.verdicts.every((v: unknown) => (VERDICTS as readonly unknown[]).includes(v))) return json(res, 400, { error: "Unknown verdict." });
+        s.verdicts = VERDICTS.filter((v) => (b.verdicts as unknown[]).includes(v));
+      }
+      if (typeof b.highRiskOnHeld === "boolean") s.highRiskOnHeld = b.highRiskOnHeld;
+      if (typeof b.scan === "boolean") s.walletScan = b.scan ? "allowed" : "skipped";
+      if (typeof b.watchHoldings === "boolean") {
+        if (b.watchHoldings && !d.store.isTelegramChat(chat)) return json(res, 400, { error: "Connect Telegram first to watch your holdings." });
+        s.watchHoldings = b.watchHoldings && s.walletScan !== "skipped";
+      }
+      d.store.setSettings(chat, s);
+      if (!s.watchHoldings) d.store.clearHoldingWatches(chat);
+      return json(res, 200, { ok: true, settings: s });
     }
 
     if (req.method === "POST" && path === "/api/sign-in") {

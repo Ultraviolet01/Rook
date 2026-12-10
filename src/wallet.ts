@@ -20,6 +20,8 @@ export interface Holding {
   change24hPct: number | null;
   verdict: Verdict | null;
   researchedAt: string | null;
+  /** What the wallet paid and the unrealized profit, when traced (see pnl.ts). */
+  cost?: import("./pnl.js").CostBasis;
 }
 
 export interface WalletAnalytics {
@@ -44,6 +46,8 @@ export interface WalletAnalytics {
     notResearchedPct: number;
   };
   sources: string[];
+  /** Unrealized profit since buying, over holdings with a complete history. */
+  pnl?: import("./pnl.js").PnlSummary;
 }
 
 export interface WalletDeps {
