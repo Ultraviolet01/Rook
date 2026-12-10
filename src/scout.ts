@@ -45,6 +45,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
     researchedLastHour: d.store.researchedSince(new Date(now() - 3_600_000).toISOString()),
   });
   for (const dec of decisions) d.store.recordDecision(dec, at);
+  log(`scout: ${candidates.length} token(s) seen, ${decisions.filter((x) => x.selected).length} picked for research`);
 
   const researched: CycleResult["researched"] = [];
   if (d.research) {
