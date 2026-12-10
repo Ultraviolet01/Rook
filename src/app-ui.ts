@@ -15,6 +15,12 @@ const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 export type AppState = "connect" | "consent" | "ready";
 
 const CSS = `
+.wlist{display:flex;flex-direction:column;gap:8px;margin:16px 0 6px;max-height:52vh;overflow:auto}
+.wrow{display:flex;align-items:center;gap:14px;width:100%;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:inherit;font:500 16px Inter,sans-serif;cursor:pointer;text-align:left;transition:border-color .2s,background .2s,transform .15s}
+.wrow:hover{border-color:#b9a6ff;background:rgba(185,166,255,.08);transform:translateY(-1px)}.wrow:active{transform:scale(.99)}
+.wrow img,.wrow .wi{width:34px;height:34px;border-radius:10px;flex:none}.wrow .wi{display:grid;place-items:center;font-weight:700;color:#0b0b0e}
+.wrow .wn{flex:1}.wrow em{font:500 12px "JetBrains Mono",monospace;font-style:normal;color:var(--muted)}.wrow em.det{color:#7ee2a8}
+.wback{background:none;border:0;color:var(--muted);font-size:26px;cursor:pointer;padding:0 6px 0 0;float:left;line-height:1.1}.wfoot{font-size:13px;margin-top:10px}.wfoot a{color:#b9a6ff}
 .wpill{position:relative}.wbtn{display:inline-flex;gap:8px;align-items:center;background:rgba(255,255,255,.04);border:1px solid var(--line,#2a2a33);color:inherit;border-radius:999px;padding:7px 14px;font-size:14px;cursor:pointer}.wbtn:hover{border-color:#b9a6ff}.wbtn span{font-size:10px;opacity:.6}
 .wmenu{position:fixed;z-index:200;box-shadow:0 18px 50px rgba(0,0,0,.5);min-width:240px;padding:14px;display:flex;flex-direction:column;gap:8px;background:#121218}.wfull{font-size:12px;word-break:break-all;color:var(--muted);margin-bottom:4px}
 .btn.danger{background:rgba(255,92,92,.12);color:#ff8a8a;border:1px solid rgba(255,92,92,.35)}.btn.danger:hover{background:rgba(255,92,92,.2)}
@@ -276,9 +282,10 @@ const CONNECT = `<div class="card lift modal" role="dialog" aria-modal="true" ar
 <section data-step="connect"><div class="label" style="color:var(--violet)">Step 1 of 2</div><h2 id="mt">Connect your Solana wallet</h2>
 <p>Sign one message to prove the wallet is yours.</p>
 <ul><li>No transaction, no fees</li><li>Read-only: Rook never moves funds</li><li>Rook never asks for your recovery phrase</li></ul>
-<div id="wallets"><p class="m" style="margin-top:14px">Looking for your wallet…</p></div><p class="err" id="cerr" hidden></p></section>
+<button class="btn primary" id="cwallet" type="button" style="margin-top:14px">Connect wallet</button><p class="err" id="cerr" hidden></p></section>
+<section data-step="pick" hidden><button type="button" class="wback" data-back="connect" aria-label="Back">‹</button><h2>Connect a wallet</h2><p class="m">Pick the Solana wallet you use. Rook only asks it to sign one message.</p>
+<div class="wlist" id="wallets"></div><p class="m wfoot">New to Solana wallets? <a href="https://phantom.com/download" target="_blank" rel="noopener">Get Phantom</a> or <a href="https://solflare.com/download" target="_blank" rel="noopener">Solflare</a>.</p></section>
 <section data-step="busy" hidden><div class="think"><div class="orb"></div><div class="shimmer" id="busytext">Check your wallet and approve the message…</div></div></section>
-<section data-step="nowallet" hidden><h2>No wallet found</h2><p>Open this page in your wallet app's browser (Phantom, Solflare or Backpack), or install one on this device.</p></section>
 ${""}`;
 
 const CONSENT = `<section data-step="consent" hidden><div class="label" style="color:var(--violet)">Step 2 of 2</div><h2>Let Rook scan your wallet?</h2>
@@ -292,7 +299,35 @@ const $=(id)=>document.getElementById(id);
 const step=(s)=>{for(const el of document.querySelectorAll('[data-step]'))el.hidden=el.dataset.step!==s;};
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});const j=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(j.error||'Something went wrong'),{kind:j.kind});return j;}
 const b64=(u8)=>btoa(String.fromCharCode(...u8));
-const providers=()=>[['Phantom',window.phantom&&window.phantom.solana],['Solflare',window.solflare],['Backpack',window.backpack]].filter(([,p])=>p);
+// Wallets: the well-known Solana wallets, plus any wallet that registers through the Wallet Standard.
+const KNOWN=[
+  {n:'Phantom',get:()=>window.phantom&&window.phantom.solana,url:'https://phantom.com/download',deep:(u)=>'https://phantom.app/ul/browse/'+encodeURIComponent(u)+'?ref='+encodeURIComponent(location.origin),c:'#ab9ff2'},
+  {n:'Solflare',get:()=>window.solflare,url:'https://solflare.com/download',deep:(u)=>'https://solflare.com/ul/v1/browse/'+encodeURIComponent(u)+'?ref='+encodeURIComponent(location.origin),c:'#fc7227'},
+  {n:'Backpack',get:()=>window.backpack,url:'https://backpack.app/download',c:'#e33e3f'},
+  {n:'Coinbase Wallet',get:()=>window.coinbaseSolana,url:'https://www.coinbase.com/wallet/downloads',deep:(u)=>'https://go.cb-w.com/dapp?cb_url='+encodeURIComponent(u),c:'#0052ff'},
+  {n:'Trust Wallet',get:()=>window.trustwallet&&window.trustwallet.solana,url:'https://trustwallet.com/download',deep:(u)=>'https://link.trustwallet.com/open_url?coin_id=501&url='+encodeURIComponent(u),c:'#3375bb'},
+  {n:'OKX Wallet',get:()=>window.okxwallet&&window.okxwallet.solana,url:'https://www.okx.com/web3',c:'#cccccc'},
+  {n:'Glow',get:()=>window.glowSolana,url:'https://glow.app',c:'#b26cf5'},
+];
+const std=[];
+function fromStandard(w){const f=w.features||{};if(!f['standard:connect']||!f['solana:signMessage'])return null;let acct=null;
+  return{connect:async()=>{const r=await f['standard:connect'].connect();acct=(r.accounts||w.accounts)[0];return{publicKey:{toString:()=>acct.address}};},
+    signMessage:async(m)=>{const [o]=await f['solana:signMessage'].signMessage({account:acct,message:m});return{signature:o.signature};}};}
+try{window.addEventListener('wallet-standard:register-wallet',(e)=>{try{e.detail({register:(...ws)=>{std.push(...ws);renderWallets();}});}catch{}});
+  window.dispatchEvent(new CustomEvent('wallet-standard:app-ready',{detail:{register:(...ws)=>{std.push(...ws);renderWallets();}}}));}catch{}
+const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+const providers=()=>{const out=[],seen=new Set();
+  for(const w of std){if(!(w.chains||[]).some((c)=>c.startsWith('solana:')))continue;const p=fromStandard(w);if(!p)continue;const k=w.name.toLowerCase().replace(/ wallet$/,'');if(seen.has(k))continue;seen.add(k);out.push({n:w.name,icon:w.icon,p});}
+  for(const k of KNOWN){const key=k.n.toLowerCase().replace(/ wallet$/,'');const p=k.get();if(seen.has(key)){continue;}seen.add(key);out.push({n:k.n,p,k});}
+  return out;};
+function renderWallets(){const box=$('wallets');if(!box)return;const list=providers();
+  list.sort((a,b)=>(b.p?1:0)-(a.p?1:0));box.innerHTML='';
+  for(const w of list){const b=document.createElement('button');b.type='button';b.className='wrow';
+    const ic=w.icon?'<img src="'+w.icon.replace(/"/g,'')+'" alt="">':'<span class="wi" style="background:'+((w.k&&w.k.c)||'#b9a6ff')+'">'+w.n[0]+'</span>';
+    const tag=w.p?'<em class="det">Detected</em>':(mobile&&w.k&&w.k.deep)?'<em>Open app ›</em>':'<em>Install ›</em>';
+    b.innerHTML=ic+'<span class="wn">'+w.n.replace(/[<>&]/g,'')+'</span>'+tag;
+    b.onclick=()=>{if(w.p)return signIn(w.p);if(mobile&&w.k&&w.k.deep)return location.href=w.k.deep(location.href);window.open(w.k.url,'_blank','noopener');};
+    box.appendChild(b);}}
 async function signIn(p){
   $('cerr').hidden=true;step('busy');
   try{
@@ -304,11 +339,7 @@ async function signIn(p){
     step('consent');
   }catch(e){step('connect');$('cerr').hidden=false;$('cerr').textContent=(e&&(e.code===4001||/reject|declin|cancel/i.test(e.message||'')))?'You declined the signature. Nothing was signed.':((e&&e.message)||'Something went wrong.');}
 }
-function initConnect(){
-  const box=$('wallets');if(!box)return;
-  const list=providers();if(!list.length)return step('nowallet');
-  box.innerHTML='';for(const [n,p] of list){const b=document.createElement('button');b.type='button';b.className='btn primary';b.textContent='Continue with '+n;b.onclick=()=>signIn(p);box.appendChild(b);}
-}
+document.addEventListener('click',(e)=>{const t=e.target;if(t.id==='cwallet'){renderWallets();step('pick');}const bk=t.closest&&t.closest('[data-back]');if(bk)step(bk.dataset.back);});
 async function scan(){
   step('scan');
   const rows=[...document.querySelectorAll('.steps [data-s]')];let i=0;
@@ -370,7 +401,6 @@ document.addEventListener('click',(e)=>{const r=e.target.closest&&e.target.close
   for(const b of document.querySelectorAll('[data-r]')){b.classList.toggle('on',b===r);b.setAttribute('aria-pressed',String(b===r));}
   for(const c of document.querySelectorAll('[data-range]'))c.hidden=c.dataset.range!==r.dataset.r;});
 document.addEventListener('click',(e)=>{const b=e.target.closest&&e.target.closest('[data-research]');if(b&&!b.disabled)research(b);});
-let tries=0;(function wait(){if(providers().length||++tries>15)return initConnect();setTimeout(wait,100);})();
 `;
 
 /** The app page. connect: no session. consent: signed in, scan not decided. ready: overview. */
