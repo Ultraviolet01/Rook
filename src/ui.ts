@@ -123,9 +123,8 @@ export function animatedGauge() {
 
 // ---------- landing ----------
 
-export function landingPage(o: { botUrl?: string; sampleMemoUrl?: string | null }) {
-  const start = o.botUrl ? `<a class="btn primary" href="${esc(o.botUrl)}">Start watching</a>` : `<a class="btn primary" href="/overview">Start watching</a>`;
-  const sample = o.sampleMemoUrl ? `<a class="btn ghost" href="${esc(o.sampleMemoUrl)}">See a sample memo</a>` : "";
+export function landingPage(_o: { botUrl?: string } = {}) {
+  const start = `<a class="btn primary" href="/overview">Start watching</a>`;
   const css = `
 .hero{display:grid;grid-template-columns:1fr 500px;gap:64px;align-items:center;padding:48px 0 88px}
 .hero h1{font-size:clamp(56px,7.4vw,104px);line-height:.98}
@@ -150,7 +149,7 @@ export function landingPage(o: { botUrl?: string; sampleMemoUrl?: string | null 
     <div class="label" style="color:var(--violet);margin-bottom:22px">Research agent for Solana tokens</div>
     <h1 class="serif">No alert without<br>an inspection.</h1>
     <p class="lede">Rook watches every new Solana launch and long-tail tokens gaining traction, researches each one, cites every number to its CoinGecko or Solana source, and only then alerts you.</p>
-    <div class="cta">${start}${sample}</div>
+    <div class="cta">${start}</div>
     <p class="mono" style="color:var(--dim);font-size:14px;margin-top:20px">Read-only · Rook never holds funds or trades for you</p>
   </div>
   <div class="hero-gauge">${animatedGauge()}</div>
@@ -165,12 +164,12 @@ export function landingPage(o: { botUrl?: string; sampleMemoUrl?: string | null 
 </div>
 <div class="card lift tint t-violet invite">
   <div><h2 class="serif">Let Rook do the homework<br>before you buy.</h2>
-  <p class="m" style="font-size:18px;margin-top:14px">Link Telegram, and Rook only speaks up when the evidence holds.</p></div>
-  <div class="cta">${start}${sample}</div>
+  <p class="m" style="font-size:18px;margin-top:14px">Connect your wallet, and Rook only speaks up when the evidence holds.</p></div>
+  <div class="cta">${start}</div>
 </div>
 <footer>Not financial advice. Rook reports evidence; you decide. · Data by CoinGecko</footer>
 </div>`;
-  return shell("Research agent for Solana tokens", body, { css, nav: `<a class="hide" href="#how">How it works</a>${o.sampleMemoUrl ? `<a class="hide" href="${esc(o.sampleMemoUrl)}">Sample memo</a>` : ""}<a class="btn ghost sm" href="/overview">Open app</a>` });
+  return shell("Research agent for Solana tokens", body, { css, nav: `<a class="hide" href="#how">How it works</a><a class="btn ghost sm" href="/overview">Open app</a>` });
 }
 
 // ---------- memo ----------

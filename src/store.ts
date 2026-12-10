@@ -57,7 +57,12 @@ export interface ChatSettings {
   watchHoldings: boolean;
   /** Quiet hours in UTC, [start, end). Null disables them. */
   quiet: [number, number] | null;
+  /** Web app: whether the user let Rook scan the wallet's holdings. Unset means a Telegram /connect link, which already asked. */
+  walletScan?: "pending" | "allowed" | "skipped";
 }
+
+/** Web-only accounts get chat ids at or below this; Telegram ids never go this low. */
+export const WEB_ID_BASE = -9_000_000_000_000_000;
 
 export const DEFAULT_SETTINGS: ChatSettings = {
   verdicts: ["Strong early signals", "Worth watching"],
@@ -166,8 +171,24 @@ export class Store {
     return Number(r.changes) > 0;
   }
 
+  /** Telegram chats only: web-only accounts have ids at or below WEB_ID_BASE and can't receive messages. */
   chatIds(): number[] {
-    return (this.db.prepare("SELECT chat_id FROM chats").all() as { chat_id: number }[]).map((r) => Number(r.chat_id));
+    return (this.db.prepare("SELECT chat_id FROM chats WHERE chat_id > ?").all(WEB_ID_BASE) as { chat_id: number }[]).map((r) => Number(r.chat_id));
+  }
+
+  /** The account for a wallet: its Telegram chat if one linked it, else a web-only account created on first sign-in. */
+  accountForWallet(address: string, at: string): number {
+    const row = this.db.prepare("SELECT chat_id FROM chats WHERE wallet = ? ORDER BY chat_id DESC LIMIT 1").get(address) as { chat_id: number } | undefined;
+    if (row) return Number(row.chat_id);
+    const min = (this.db.prepare("SELECT MIN(chat_id) AS m FROM chats").get() as { m: number | null }).m;
+    const id = Math.min(WEB_ID_BASE, (min ?? WEB_ID_BASE + 1) - 1);
+    this.db.prepare("INSERT INTO chats (chat_id, joined_at, settings, wallet) VALUES (?, ?, ?, ?)").run(id, at, JSON.stringify({ ...DEFAULT_SETTINGS, walletScan: "pending" }), address);
+    return id;
+  }
+
+  /** Mark a web sign-in nonce used. */
+  useSignIn(nonce: string) {
+    this.db.prepare("UPDATE sign_ins SET used = 1 WHERE nonce = ?").run(nonce);
   }
 
   settings(chatId: number): ChatSettings {

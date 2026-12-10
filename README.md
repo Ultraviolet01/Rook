@@ -138,6 +138,8 @@ Set `ROOK_WEB_URL` (and `PORT`) and `rook bot` also serves a small web app:
 
 **Watch my holdings (opt-in, off by default).** In /settings a user can turn on holdings watching. Only then, and only with a wallet they linked by signing, Rook keeps their top 10 tokens (worth $10+, stablecoins skipped) on their watchlist: hourly liquidity-drain alerts and High risk alerts. Turning it off or /unlink removes those watches; manual watches are kept.
 
+**Web app onboarding.** "Start watching" and "Open app" open `/overview`. Without a session the app is blurred behind a "Connect your Solana wallet" step (Sign in with Solana: one signed message, no transaction). After signing in, a second step asks before Rook reads anything: *Continue* starts the scan (balances from Solana, prices from CoinGecko, Rook's verdicts) with a progress animation; *Skip* goes straight to the overview, with a "Scan my wallet" button for later. Web-only accounts never receive Telegram messages.
+
 ## Deeper checks (no extra services)
 
 Besides the five gate checks, the agent can dig further with data Rook already has:

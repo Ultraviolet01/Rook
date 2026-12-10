@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import { landingPage, memoPage, shell } from "./ui.js";
+import { appPage } from "./app-ui.js";
 import { memoHash } from "./report.js";
 import { isSolanaAddress, newNonce, SIGN_IN_TTL_MS, signInMessage, verifySignature } from "./siws.js";
 import { buildOverview, type Overview } from "./overview.js";
@@ -30,6 +31,8 @@ export interface WebDeps {
 }
 
 const SESSION_COOKIE = "rook_session";
+/** sign_ins.token value for a web sign-in (no Telegram link token). */
+const WEB_TOKEN = "web";
 const SESSION_DAYS = 30;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -122,35 +125,6 @@ function connectPage(botUrl?: string) {
 const usd = (n: number | null | undefined) => (n === null || n === undefined ? "–" : `$${n.toLocaleString("en-US", { maximumFractionDigits: n >= 100 ? 0 : 2 })}`);
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-/** Placeholder overview page. The final UI will read the same data from /api/overview. */
-function overviewPage(o: Overview) {
-  const a = o.wallet.analytics;
-  const wallet = !o.wallet.address
-    ? `<div class="card"><b>No wallet linked</b><p class="m">Send /connect in Telegram to see your portfolio here.</p></div>`
-    : o.wallet.error
-      ? `<div class="card bad">${esc(o.wallet.error)}</div>`
-      : a
-        ? `<div class="card"><span class="k">Wallet ${esc(short(a.owner))}</span><h1 style="margin:6px 0 0">${usd(a.totalUsd)}</h1>
-<p class="m">${a.change24hPct !== null ? `24h ${a.change24hPct >= 0 ? "+" : ""}${a.change24hPct}% (${usd(a.change24hUsd)})` : "24h change unavailable"} · largest holding ${a.concentration.topHoldingPct ?? 0}% · top 3 ${a.concentration.top3Pct ?? 0}%</p>
-${a.risk.highRiskPct ? `<p>⚠ ${a.risk.highRiskPct}% is in tokens Rook rated ✕ High risk</p>` : ""}${a.risk.notResearchedPct ? `<p class="m">${a.risk.notResearchedPct}% is in tokens Rook hasn't researched</p>` : ""}
-<div class="tbl"><table><thead><tr><th>Token</th><th>Value</th><th>Share</th><th>24h</th><th>Rook</th></tr></thead><tbody>
-${a.holdings.map((h) => `<tr><td>${esc(h.symbol ?? short(h.mint))}</td><td>${usd(h.valueUsd)}</td><td>${h.sharePct ?? "–"}%</td><td>${h.change24hPct ?? "–"}%</td><td>${esc(h.verdict ?? (h.symbol === "SOL" ? "" : "not researched"))}</td></tr>`).join("")}
-</tbody></table></div><p class="m" style="font-size:13px">${a.unpricedCount ? `${a.unpricedCount} unpriced token(s) not counted. ` : ""}Balances from Solana · prices by CoinGecko · ${esc(a.asOf.slice(11, 16))} UTC</p></div>`
-        : "";
-  const list = (title: string, rows: string[], empty: string) => `<h2>${title}</h2>${rows.length ? `<div class="card">${rows.join("<br>")}</div>` : `<p class="m">${empty}</p>`}`;
-  const s = o.scout.last24h;
-  return page(
-    "Overview",
-    `<p class="k">Overview · placeholder layout</p>${wallet}
-<h2>Rook, last 24h</h2><div class="card">${s.tokensSeen} tokens seen · ${s.passedTriage} passed triage · ${s.researched} researched · ${s.approved} approved · ${s.heldBack} held back${s.failed ? ` · ${s.failed} failed` : ""}</div>
-${list("Watching", o.watchlist.map((w) => `${esc(w.symbol ?? short(w.mint))} · ${esc(w.verdict ?? "not researched")}`), "Nothing watched yet.")}
-${list("Recent alerts", o.alerts.map((x) => `${esc(x.symbol ?? short(x.mint))} · ${esc(x.kind)} · ${esc(x.sentAt.slice(0, 16).replace("T", " "))} UTC`), "No alerts yet.")}
-${list("Recent memos", o.memos.map((m) => `${m.memoId ? `<a href="/memo/${encodeURIComponent(m.memoId)}">${esc(m.symbol ?? short(m.mint))}</a>` : esc(m.symbol ?? short(m.mint))} · ${esc(m.verdict ?? m.status)}${m.approved === false ? " · held back" : ""}`), "No memos yet.")}
-<button class="btn b2" id="signout" type="button">Sign out</button>`,
-    `document.getElementById('signout').onclick=()=>fetch('/api/logout',{method:'POST'}).then(()=>location.reload());`,
-  );
-}
-
 async function readJson(req: IncomingMessage, limit = 8 * 1024): Promise<Record<string, unknown>> {
   let size = 0;
   const chunks: Buffer[] = [];
@@ -202,9 +176,7 @@ export function createWeb(d: WebDeps): Server {
     if (req.method === "GET" && path === "/health") return json(res, 200, { ok: true });
 
     if (req.method === "GET" && path === "/") {
-      // Link the newest memo the gate approved as the sample, if there is one.
-      const run = d.store.recentRuns(50).find((r) => r.approved === 1 && r.memo_dir && memoDir(basename(r.memo_dir)));
-      return send(res, 200, landingPage({ botUrl: d.botUrl, sampleMemoUrl: run ? `/memo/${encodeURIComponent(basename(run.memo_dir!))}` : null }));
+      return send(res, 200, landingPage({ botUrl: d.botUrl }));
     }
 
     if (req.method === "GET" && path === "/connect") return send(res, 200, connectPage(d.botUrl));
@@ -228,10 +200,36 @@ export function createWeb(d: WebDeps): Server {
 
     if (req.method === "GET" && path === "/overview") {
       const chat = sessionChat();
-      if (chat === null) {
-        return send(res, 401, page("Overview", `<h1>Sign in to see your overview</h1><p class="m">Send /connect to the Rook bot on Telegram and sign in with your wallet. You'll come back here.</p>${d.botUrl ? `<a class="btn b1" href="${esc(d.botUrl)}">Open Telegram</a>` : ""}`));
-      }
-      return send(res, 200, overviewPage(await buildOverview(chat, { store: d.store, analyze: d.analyze, now })));
+      if (chat === null) return send(res, 200, appPage("connect", null));
+      const overview = await buildOverview(chat, { store: d.store, analyze: d.analyze, now });
+      return send(res, 200, appPage(overview.settings.walletScan === "pending" ? "consent" : "ready", overview));
+    }
+
+    // Web sign-in (no Telegram): the same Sign in with Solana message, tied to the wallet instead of a chat.
+    if (req.method === "POST" && path === "/api/web/sign-in") {
+      const b = await readJson(req);
+      const address = String(b.address ?? "");
+      if (!isSolanaAddress(address)) return json(res, 400, { error: "That isn't a Solana wallet address." });
+      const nonce = newNonce();
+      const issuedAt = new Date(now()).toISOString();
+      const expirationTime = new Date(now() + SIGN_IN_TTL_MS).toISOString();
+      const message = signInMessage({
+        domain, address, nonce, issuedAt, expirationTime,
+        statement: "Sign in to Rook. This proves you own this wallet. It is not a transaction and costs nothing.",
+      });
+      d.store.saveSignIn(nonce, WEB_TOKEN, address, message, expirationTime);
+      return json(res, 200, { message, nonce });
+    }
+
+    // The user's choice about scanning the wallet's holdings. Nothing is read until they allow it.
+    if (req.method === "POST" && path === "/api/scan") {
+      const chat = sessionChat();
+      if (chat === null) return json(res, 401, { error: "Sign in first." });
+      const b = await readJson(req);
+      const s = d.store.settings(chat);
+      s.walletScan = b.allow === true ? "allowed" : "skipped";
+      d.store.setSettings(chat, s);
+      return json(res, 200, { ok: true, scan: s.walletScan });
     }
 
     if (req.method === "POST" && path === "/api/sign-in") {
@@ -262,8 +260,6 @@ export function createWeb(d: WebDeps): Server {
       const row = d.store.signIn(nonce);
       if (!row || row.used) return json(res, 400, { error: "This sign-in was already used. Start again from Telegram.", kind: "used" });
       if (row.expires_at < new Date(now()).toISOString()) return json(res, 400, { error: "The sign-in expired. Send /connect again.", kind: "expired" });
-      const link = d.store.linkToken(row.token, new Date(now()).toISOString());
-      if ("error" in link) return json(res, 400, { error: "This link has expired. Send /connect to the bot for a new one.", kind: link.error });
       let sig: Buffer;
       try {
         sig = Buffer.from(String(b.signature ?? ""), "base64");
@@ -272,12 +268,23 @@ export function createWeb(d: WebDeps): Server {
       }
       // The signature must be over the exact message the server issued, by the address it was issued to.
       if (!verifySignature(row.message, sig, row.address)) return json(res, 401, { error: "The signature didn't match this wallet." });
+      const secure = d.origin.startsWith("https:") ? "; Secure" : "";
+      if (row.token === WEB_TOKEN) {
+        d.store.useSignIn(nonce);
+        const chat = d.store.accountForWallet(row.address, new Date(now()).toISOString());
+        const token = randomBytes(32).toString("base64url");
+        d.store.createSession(sha(token), chat, new Date(now() + SESSION_DAYS * 86_400_000).toISOString());
+        return json(res, 200, { ok: true, short: `${row.address.slice(0, 4)}…${row.address.slice(-4)}`, scan: d.store.settings(chat).walletScan ?? "allowed" }, {
+          "set-cookie": `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86_400}${secure}`,
+        });
+      }
+      const link = d.store.linkToken(row.token, new Date(now()).toISOString());
+      if ("error" in link) return json(res, 400, { error: "This link has expired. Send /connect to the bot for a new one.", kind: link.error });
       d.store.completeSignIn(nonce, row.token, link.chatId, row.address);
       await d.onWalletLinked?.(link.chatId, row.address).catch(() => {});
       // Signing in also opens a web session for the overview. The browser keeps a random token; the server keeps its hash.
       const token = randomBytes(32).toString("base64url");
       d.store.createSession(sha(token), link.chatId, new Date(now() + SESSION_DAYS * 86_400_000).toISOString());
-      const secure = d.origin.startsWith("https:") ? "; Secure" : "";
       return json(res, 200, { ok: true, short: `${row.address.slice(0, 4)}…${row.address.slice(-4)}` }, {
         "set-cookie": `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86_400}${secure}`,
       });

@@ -30,8 +30,8 @@ describe("web UI", () => {
     expect(html).not.toContain("jup.ag");
   });
   it("landing is an invitation: no live counters", () => {
-    const html = landingPage({ botUrl: "https://t.me/x", sampleMemoUrl: null });
-    expect(html).not.toMatch(/right now|Launches seen|Alerts sent/);
-    expect(html).toContain("https://t.me/x");
+    const html = landingPage();
+    expect(html).not.toMatch(/right now|Launches seen|Alerts sent|sample memo/i);
+    expect(html).toContain('href="/overview"');
   });
 });

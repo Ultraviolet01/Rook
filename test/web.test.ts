@@ -140,3 +140,49 @@ describe("bot: wallet features", () => {
     expect(html).toContain("You hold 21 (2.1% of supply)");
   });
 });
+
+describe("web app onboarding (no Telegram)", () => {
+  it("signs in with a wallet, asks before scanning, and respects skip/allow", async () => {
+    let scans = 0;
+    const store = new Store(":memory:");
+    const server = createWeb({
+      store, origin: "https://rook.test",
+      analyze: async (owner) => { scans++; return { owner, totalUsd: 10, holdings: [] } as any; },
+    });
+    await new Promise<void>((r) => server.listen(0, r));
+    servers.push(server);
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const w = wallet();
+
+    // Not signed in: the app opens blurred with the connect step.
+    const first = await (await fetch(base + "/overview")).text();
+    expect(first).toContain("Connect your Solana wallet");
+    expect(first).toContain("blurred");
+
+    const a = await (await fetch(base + "/api/web/sign-in", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: w.address }) })).json() as any;
+    const v = await fetch(base + "/api/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nonce: a.nonce, signature: w.sign(a.message).toString("base64") }) });
+    const vb = await v.json() as any;
+    expect(vb.scan).toBe("pending");
+    const cookie = v.headers.get("set-cookie")!.split(";")[0];
+    const get = (p: string) => fetch(base + p, { headers: { cookie } });
+    const post = (p: string, b: unknown) => fetch(base + p, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(b) });
+
+    // Signed in, choice pending: consent dialog, and nothing has been read.
+    expect(await (await get("/overview")).text()).toContain("Let Rook scan your wallet?");
+    await get("/api/overview");
+    expect(scans).toBe(0);
+
+    // Skip: overview without a scan, with a way to scan later.
+    await post("/api/scan", { allow: false });
+    expect(await (await get("/overview")).text()).toContain("Scan my wallet");
+    expect(scans).toBe(0);
+
+    // Allow: now the holdings are read.
+    await post("/api/scan", { allow: true });
+    await get("/api/overview");
+    expect(scans).toBe(1);
+
+    // Web-only accounts never get Telegram messages.
+    expect(store.chatIds()).toEqual([]);
+  });
+});

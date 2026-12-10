@@ -27,7 +27,8 @@ export async function buildOverview(chatId: number, d: OverviewDeps): Promise<Ov
   const address = d.store.wallet(chatId);
   let analytics: WalletAnalytics | null = null;
   let error: string | null = null;
-  if (address && d.analyze) {
+  const scan = d.store.settings(chatId).walletScan;
+  if (address && d.analyze && (scan === undefined || scan === "allowed")) {
     try {
       analytics = await d.analyze(address);
     } catch (e) {
