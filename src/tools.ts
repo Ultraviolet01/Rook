@@ -319,14 +319,23 @@ export const TOOLS = [
         socials: { websites: a.websites ?? [], twitter: a.twitter_handle ?? null, telegram: a.telegram_handle ?? null, discord: a.discord_url ?? null },
       };
       if (!dev) return { source: r.url, data: { ...base, note: "CoinGecko records no developer wallet" } };
-      const [sigs, sol] = await Promise.all([d.rpc.signatures(dev, 1000), d.rpc.solBalance(dev)]);
+      // Public RPCs often refuse 1000-signature pages; fall back to 200, and keep the CoinGecko facts if both fail.
+      let sigs: { blockTime: number | null }[] = [];
+      let limit = 1000;
+      try { sigs = await d.rpc.signatures(dev, 1000); } catch {
+        limit = 200;
+        try { sigs = await d.rpc.signatures(dev, 200); } catch (e) {
+          return { source: r.url, data: { ...base, note: `wallet history unavailable from Solana RPC (${(e as Error).message.slice(0, 80)})` } };
+        }
+      }
+      const sol = await d.rpc.solBalance(dev).catch(() => null);
       const times = sigs.map((s) => s.blockTime).filter((t): t is number => typeof t === "number");
       const oldest = times.length ? Math.min(...times) : null;
       return {
         source: `${r.url} + ${d.rpc.url} getSignaturesForAddress(${dev})`,
         data: {
           ...base, developer_sol_balance: sol,
-          developer_tx_count: sigs.length >= 1000 ? "1000+" : sigs.length,
+          developer_tx_count: sigs.length >= limit ? `${limit}+` : sigs.length,
           developer_oldest_tx_seen: oldest ? new Date(oldest * 1000).toISOString() : null,
           developer_wallet_age_days_at_least: oldest ? round((Date.now() / 1000 - oldest) / 86400, 1) : null,
         },
