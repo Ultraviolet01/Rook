@@ -327,7 +327,7 @@ addEventListener('hashchange',()=>showTab(location.hash.slice(1)));if(location.h
 const sf=$('settingsForm');if(sf)sf.addEventListener('submit',async(e)=>{e.preventDefault();const f=new FormData(sf);const btn=$('save');
   const verdicts=[...sf.querySelectorAll('input[name^="v:"]')].filter((i)=>i.checked).map((i)=>i.name.slice(2));
   btn.disabled=true;btn.textContent='Saving…';$('serr').hidden=true;
-  try{await post('/api/settings',{verdicts,scan:f.has('scan'),watchHoldings:f.has('watchHoldings'),highRiskOnHeld:f.has('highRiskOnHeld')});btn.textContent='Saved ✓';setTimeout(()=>{location.hash='settings';location.reload();},600);}
+  try{await post('/api/settings',{verdicts,scan:f.has('scan'),watchHoldings:f.has('watchHoldings'),highRiskOnHeld:f.has('highRiskOnHeld')});btn.textContent='Saved ✓';btn.classList.add('ok');setTimeout(()=>{location.hash='settings';location.reload();},600);}
   catch(err){btn.disabled=false;btn.textContent='Save changes';$('serr').hidden=false;$('serr').textContent=err.message;}});
 for(const t of document.querySelectorAll('time[data-t]')){const d=new Date(t.dataset.t);if(!isNaN(d))t.textContent=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false});}
 document.addEventListener('click',(e)=>{const c=e.target.closest&&e.target.closest('.fchip');if(!c)return;const k=c.dataset.filter;let shown=0;
@@ -419,7 +419,7 @@ function bigChart(points: [number, number][], up: boolean) {
   const w = 600, h = 170, v = points.map((p) => p[1]), lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
   const pts = points.map(([, y], i) => `${((i / (points.length - 1)) * w).toFixed(1)},${(h - 8 - ((y - lo) / span) * (h - 16)).toFixed(1)}`).join(" ");
   const c = up ? "var(--green)" : "var(--red)";
-  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Price chart"><defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>
+  return `<svg class="spark big" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Price chart"><defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>
 <polygon points="0,${h} ${pts} ${w},${h}" fill="url(#cg)"/><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 

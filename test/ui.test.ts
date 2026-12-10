@@ -39,8 +39,9 @@ describe("web UI", () => {
 import { appPage as appPageForJs } from "../src/app-ui.js";
 describe("app page script", () => {
   it("is valid JavaScript", () => {
-    const js = appPageForJs("connect", null).match(/<script>([\s\S]*)<\/script>/)![1];
-    expect(() => new Function(js)).not.toThrow();
+    const scripts = [...appPageForJs("connect", null).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    expect(scripts.length).toBe(2); // the page's own script, then the shared motion script
+    for (const js of scripts) expect(() => new Function(js)).not.toThrow();
   });
 });
 
@@ -51,7 +52,7 @@ describe("token page", () => {
   it("offers research when Rook hasn't looked at the token", () => {
     const html = tokenPage({ mint: market.mint, market, marketError: null, position, memo: null, canResearch: true, address: null });
     for (const t of ["Neuralese", "‹ Portfolio", "Your position", "$928.53", "Paid", "$564.32", "+$364.21", "Rook hasn't researched NEURALESE yet", `data-research="${market.mint}"`, "Liquidity", "$6.7K", "PumpSwap", "1D", "1M"]) expect(html).toContain(t);
-    expect(() => new Function(html.match(/<script>([\s\S]*)<\/script>/)![1])).not.toThrow();
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(() => new Function(m[1])).not.toThrow();
   });
   it("shows the verdict, checks and memo link when there is a memo", () => {
     const summary: any = { verdict: "Worth watching", why: "Deep liquidity.", checks: [{ label: "Mint authority", value: "revoked", status: "pass" }], sources: 12, heldReason: null };

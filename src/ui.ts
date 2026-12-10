@@ -1,3 +1,4 @@
+import { MOTION_CSS, MOTION_JS } from "./motion.js";
 /**
  * Rook's "Lift" look for the web app: shared shell, the landing page and the memo page.
  * Server-rendered HTML; every figure on the memo page is read from the memo's own evidence.json.
@@ -63,9 +64,9 @@ const FONTS = `<link rel="preconnect" href="https://fonts.googleapis.com"><link 
 
 export function shell(title: string, body: string, opts: { css?: string; script?: string; nav?: string } = {}) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · Rook</title>${FONTS}<style>${LIFT_CSS}${opts.css ?? ""}</style></head><body>
+<title>${esc(title)} · Rook</title>${FONTS}<style>${LIFT_CSS}${opts.css ?? ""}${MOTION_CSS}</style></head><body>
 <div class="wrap"><nav class="top"><a class="logo" href="/">${ROOK_MARK}Rook</a><div class="links">${opts.nav ?? `<a class="btn ghost sm" href="/overview">Open app</a>`}</div></nav></div>
-${body}${opts.script ? `<script>${opts.script}</script>` : ""}</body></html>`;
+${body}${opts.script ? `<script>${opts.script}</script>` : ""}<script>${MOTION_JS}</script></body></html>`;
 }
 
 // ---------- gauge ----------
@@ -147,7 +148,7 @@ export function landingPage(_o: { botUrl?: string } = {}) {
 <section class="hero">
   <div>
     <div class="label" style="color:var(--violet);margin-bottom:22px">Research agent for Solana tokens</div>
-    <h1 class="serif">No alert without<br>an inspection.</h1>
+    <h1 class="serif">No alert without<br><em>an inspection.</em></h1>
     <p class="lede">Rook watches every new Solana launch and long-tail tokens gaining traction, researches each one, cites every number to its CoinGecko or Solana source, and only then alerts you.</p>
     <div class="cta">${start}</div>
     <p class="mono" style="color:var(--dim);font-size:14px;margin-top:20px">Read-only · Rook never holds funds or trades for you</p>
