@@ -58,6 +58,13 @@ export class CoinGecko {
   newPools(page = 1) {
     return this.get("/onchain/networks/solana/new_pools", { include: "base_token,quote_token", page });
   }
+  /** Older Solana pools (72h+) with real liquidity and volume, sorted by 1h price gain: catches a pickup before it trends. */
+  risingPools(page = 1) {
+    return this.get("/onchain/pools/megafilter", {
+      networks: "solana", sort: "h1_price_change_percentage_desc", reserve_in_usd_min: 15000,
+      pool_created_hour_min: 72, h24_volume_usd_min: 20000, include: "base_token,quote_token", page,
+    });
+  }
   trendingPools(duration: "5m" | "1h" | "6h" | "24h" = "1h", page = 1) {
     return this.get("/onchain/networks/solana/trending_pools", { include: "base_token,quote_token", duration, page });
   }

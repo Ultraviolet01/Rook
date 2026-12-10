@@ -48,6 +48,11 @@ describe("triage", () => {
     const c = { ...cands()[2], source: "new_pools" as const, volumeH1: 50000, volumeH24: 1900000 };
     expect(evaluate(c, DEFAULT_RULES, fresh).reasons.join(" ")).toMatch(/no traction/);
   });
+  it("a rising (not trending) older token needs a volume spike", () => {
+    const base = { ...cands()[2], source: "rising_pools" as const };
+    expect(evaluate({ ...base, volumeH1: 410000, volumeH24: 1900000 }, DEFAULT_RULES, fresh)).toMatchObject({ passed: true, trigger: "traction" });
+    expect(evaluate({ ...base, volumeH1: 50000, volumeH24: 1900000 }, DEFAULT_RULES, fresh).reasons.join(" ")).toMatch(/no traction/);
+  });
   it("honours the cooldown", () => {
     const d = evaluate(cands()[0], DEFAULT_RULES, { hoursSinceResearch: () => 2, researchedLastHour: 0 });
     expect(d.reasons.join(" ")).toMatch(/cooldown/);

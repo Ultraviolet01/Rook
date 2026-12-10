@@ -7,7 +7,7 @@ export const QUOTE_MINTS = new Set([
   "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
 ]);
 
-export type FeedSource = "new_pools" | "trending_pools";
+export type FeedSource = "new_pools" | "trending_pools" | "rising_pools";
 
 /** One pool sighting, normalised to what triage needs. Numbers are USD unless named otherwise. */
 export interface Candidate {
@@ -84,13 +84,14 @@ export function parsePools(body: any, source: FeedSource, sourceUrl: string, now
   return out;
 }
 
-/** Fetch both feeds. A failing feed is reported, not fatal, so one outage doesn't stop the scout. */
+/** Fetch the three feeds. A failing feed is reported, not fatal, so one outage doesn't stop the scout. */
 export async function fetchCandidates(cg: CoinGecko, now = Date.now()) {
   const errors: string[] = [];
   const all: Candidate[] = [];
   const feeds: [FeedSource, () => Promise<{ url: string; data: unknown }>][] = [
     ["new_pools", () => cg.newPools(1)],
     ["trending_pools", () => cg.trendingPools("1h", 1)],
+    ["rising_pools", () => cg.risingPools(1)],
   ];
   for (const [source, load] of feeds) {
     try {
