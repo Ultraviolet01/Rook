@@ -152,6 +152,27 @@ Besides the five gate checks, the agent can dig further with data Rook already h
 
 Rook does not read X itself (that needs a paid API); memos say so under Data gaps.
 
+## Deploy on Fly.io
+
+Rook runs as one always-on machine: the scout, the Telegram bot and the web app. The code lives in `/app`, and everything Rook writes lives on a volume at `/data`: the SQLite database, saved memos and the devnet anchor key.
+
+```sh
+fly launch --no-deploy --copy-config --name <your-app-name>   # uses fly.toml and the Dockerfile
+fly volumes create rook_data --size 1 --region iad            # same region as primary_region in fly.toml
+fly secrets set TELEGRAM_BOT_TOKEN=... ANTHROPIC_API_KEY=... COINGECKO_API_KEY=... \
+  SOLANA_RPC_URL=... ROOK_WEB_URL=https://<your-app-name>.fly.dev ROOK_BOT_URL=https://t.me/<your_bot>
+fly deploy
+```
+
+To record memos on Solana devnet, create the anchor key on the volume once and fund it with devnet SOL (free, from faucet.solana.com):
+
+```sh
+fly ssh console -C "node --import /app/node_modules/tsx/dist/esm/index.mjs /app/src/cli.ts keygen"
+fly apps restart <your-app-name>
+```
+
+Logs: `fly logs`. The machine never sleeps (`auto_stop_machines = "off"`), because the scout and bot run in the background.
+
 ## Tests
 
 ```bash

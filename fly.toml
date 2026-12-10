@@ -1,0 +1,35 @@
+# Fly.io config for Rook. App name is set by `fly launch`; change primary_region to the one nearest you.
+app = "rook"
+primary_region = "iad"
+kill_signal = "SIGINT"
+kill_timeout = "10s"
+
+[build]
+
+[env]
+  PORT = "8787"
+  COINGECKO_PLAN = "pro"
+  ROOK_MODEL = "claude-haiku-5-5"
+
+[mounts]
+  source = "rook_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  # Rook scouts and runs the Telegram bot in the background: it must never sleep.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+    method = "GET"
+    path = "/"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
