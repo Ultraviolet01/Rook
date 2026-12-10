@@ -47,6 +47,14 @@ export class CoinGecko {
   onchainPoolTrades(pool: string) {
     return this.get(`/onchain/networks/solana/pools/${pool}/trades`);
   }
+  /** SOL/USD prices between two unix times (CoinGecko returns hourly points for ranges of 1–90 days). */
+  solPriceRange(fromSec: number, toSec: number) {
+    return this.get("/coins/solana/market_chart/range", { vs_currency: "usd", from: Math.floor(fromSec), to: Math.ceil(toSec) });
+  }
+  /** The hourly candle at or before a unix time, for one pool. */
+  poolCandleBefore(pool: string, tsSec: number) {
+    return this.get(`/onchain/networks/solana/pools/${pool}/ohlcv/hour`, { before_timestamp: Math.ceil(tsSec), limit: 1 });
+  }
   /** USD prices and 24h change for up to 30 Solana tokens in one call. */
   tokenPrices(addresses: string[]) {
     return this.get(`/onchain/simple/networks/solana/token_price/${addresses.join(",")}`, { include_24hr_price_change: "true" });

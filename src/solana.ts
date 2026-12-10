@@ -66,6 +66,17 @@ export class SolanaRpc {
     return r.value.reduce((s, a) => s + (a.account.data.parsed?.info?.tokenAmount?.uiAmount ?? 0), 0);
   }
 
+  /** The wallet's token accounts for one mint (both token programs). */
+  async tokenAccounts(owner: string, mint: string): Promise<string[]> {
+    const r = (await this.call("getTokenAccountsByOwner", [owner, { mint }, { encoding: "jsonParsed" }])) as { value: { pubkey: string }[] };
+    return r.value.map((a) => a.pubkey);
+  }
+
+  /** A confirmed transaction, parsed (null if the node no longer has it). */
+  async transaction(signature: string): Promise<ParsedTx | null> {
+    return (await this.call("getTransaction", [signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" }])) as ParsedTx | null;
+  }
+
   /** SOL balance of a wallet, in SOL. */
   async solBalance(owner: string): Promise<number> {
     const r = (await this.call("getBalance", [owner])) as { value: number };
@@ -127,4 +138,17 @@ export function riskyExtensions(extensions: unknown): string[] {
     }
   }
   return out;
+}
+
+export interface ParsedTx {
+  blockTime: number | null;
+  meta: null | {
+    err: unknown;
+    fee: number;
+    preBalances: number[];
+    postBalances: number[];
+    preTokenBalances?: { owner?: string; mint: string; uiTokenAmount: { uiAmount: number | null } }[];
+    postTokenBalances?: { owner?: string; mint: string; uiTokenAmount: { uiAmount: number | null } }[];
+  };
+  transaction: { message: { accountKeys: ({ pubkey: string } | string)[] } };
 }
