@@ -292,7 +292,7 @@ export const TOOLS = [
     description: "Read the token's mint account straight from Solana RPC: mint authority, freeze authority, supply, decimals, token program and Token-2022 extensions. Use this to independently verify CoinGecko's security fields.",
     schema: z.object({ address: solAddress }),
     jsonSchema: addressInput,
-    run: async ({ address }, d) => ({ source: `${d.rpc.url} getAccountInfo(${address})`, data: await d.rpc.mint(address) }),
+    run: async ({ address }, d) => { const data = await d.rpc.mint(address); return { source: `${d.rpc.url} getAccountInfo(${address})`, data }; },
   }),
   def({
     name: "solana_largest_accounts",
@@ -301,7 +301,8 @@ export const TOOLS = [
     jsonSchema: addressInput,
     run: async ({ address }, d) => {
       const mint = await d.rpc.mint(address);
-      return { source: `${d.rpc.url} getTokenLargestAccounts(${address})`, data: { supply: mint.supply, ...(await d.rpc.largestAccounts(address, mint.supply)) } };
+      const largest = await d.rpc.largestAccounts(address, mint.supply);
+      return { source: `${d.rpc.url} getTokenLargestAccounts(${address})`, data: { supply: mint.supply, ...largest } };
     },
   }),
   def({

@@ -160,9 +160,11 @@ Rook runs as one always-on machine: the scout, the Telegram bot and the web app.
 fly launch --no-deploy --copy-config --name <your-app-name>   # uses fly.toml and the Dockerfile
 fly volumes create rook_data --size 1 --region iad            # same region as primary_region in fly.toml
 fly secrets set TELEGRAM_BOT_TOKEN=... ANTHROPIC_API_KEY=... COINGECKO_API_KEY=... \
-  SOLANA_RPC_URL=... ROOK_WEB_URL=https://<your-app-name>.fly.dev ROOK_BOT_URL=https://t.me/<your_bot>
+  SOLANA_RPC_URL=<url1>,<url2> ROOK_WEB_URL=https://<your-app-name>.fly.dev ROOK_BOT_URL=https://t.me/<your_bot>
 fly deploy
 ```
+
+`SOLANA_RPC_URL` takes several endpoints, comma-separated, in order of preference (e.g. Helius, then a second provider). Rook moves to the next one when an endpoint is rate-limited or down, and the public mainnet endpoint is always the last fallback. Memos cite only the provider's address, never the key in the URL.
 
 To record memos on Solana devnet, create the anchor key on the volume once and fund it with devnet SOL (free, from faucet.solana.com):
 

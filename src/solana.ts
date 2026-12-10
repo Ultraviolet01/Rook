@@ -5,29 +5,85 @@ export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 
 /** Minimal Solana JSON-RPC reads, used to verify CoinGecko's security fields straight from chain. */
-export class SolanaRpc {
-  constructor(public url: string, private f: FetchLike = fetch) {}
+export const PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
 
-  /** JSON-RPC call; retries rate limits (HTTP 429 or "Too many requests") with backoff, up to 3 tries. */
-  async call(method: string, params: unknown[], tries = 3, delayMs = 800): Promise<unknown> {
-    for (let i = 1; ; i++) {
-      try {
-        return await this.once(method, params);
-      } catch (e) {
-        if (i >= tries || !/429|too many requests/i.test((e as Error).message)) throw e;
-        await new Promise((r) => setTimeout(r, delayMs * 2 ** (i - 1)));
-      }
-    }
+/** An RPC endpoint's address without its key: providers put API keys in the query or the path. */
+export function rpcLabel(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "solana-rpc";
+  }
+}
+
+/** A failure worth trying the next endpoint for: network errors, rate limits, server errors. */
+class EndpointError extends Error {}
+
+export class SolanaRpc {
+  readonly urls: string[];
+  /** Endpoints that failed recently are skipped until this time (ms). */
+  private resting = new Map<number, number>();
+  private last = 0;
+
+  /**
+   * One or more endpoints, comma-separated, in order of preference. The public mainnet endpoint is always
+   * kept as the last fallback. A failing or rate-limited endpoint is rested for a minute while the next one serves.
+   */
+  constructor(urls: string | string[], private f: FetchLike = fetch, private now: () => number = Date.now) {
+    const list = (Array.isArray(urls) ? urls : urls.split(",")).map((u) => u.trim()).filter(Boolean);
+    if (!list.includes(PUBLIC_RPC)) list.push(PUBLIC_RPC);
+    this.urls = list;
   }
 
-  private async once(method: string, params: unknown[]): Promise<unknown> {
-    const res = await this.f(this.url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    });
-    const body = (await res.json()) as { result?: unknown; error?: { message: string } };
-    if (!res.ok || body.error) throw new Error(`Solana RPC ${method} failed: ${body.error?.message ?? res.status}`);
+  /** The endpoint that answered last, without its key; this is what memos cite. */
+  get url(): string {
+    return rpcLabel(this.urls[this.last]);
+  }
+
+  /** JSON-RPC call. Tries each endpoint in order (skipping rested ones), then retries the round with backoff. */
+  async call(method: string, params: unknown[], tries = 3, delayMs = 800): Promise<unknown> {
+    let lastErr: Error | null = null;
+    for (let round = 1; round <= tries; round++) {
+      const t = this.now();
+      const order = this.urls.map((_, i) => i).filter((i) => (this.resting.get(i) ?? 0) <= t);
+      for (const i of order.length ? order : this.urls.map((_, i) => i)) {
+        try {
+          const r = await this.once(this.urls[i], method, params);
+          this.last = i;
+          return r;
+        } catch (e) {
+          if (!(e instanceof EndpointError)) throw e; // the request itself is wrong: another endpoint won't help
+          lastErr = e;
+          this.resting.set(i, this.now() + 60_000);
+        }
+      }
+      if (round < tries) await new Promise((r) => setTimeout(r, delayMs * 2 ** (round - 1)));
+    }
+    throw new Error(lastErr?.message ?? `Solana RPC ${method} failed`);
+  }
+
+  private async once(url: string, method: string, params: unknown[]): Promise<unknown> {
+    const where = rpcLabel(url);
+    let res: Response;
+    try {
+      res = (await this.f(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      })) as Response;
+    } catch (e) {
+      throw new EndpointError(`Solana RPC ${method} failed at ${where}: ${(e as Error).message}`);
+    }
+    let body: { result?: unknown; error?: { code?: number; message: string } };
+    try {
+      body = (await res.json()) as typeof body;
+    } catch {
+      throw new EndpointError(`Solana RPC ${method} failed at ${where}: HTTP ${res.status}`);
+    }
+    const msg = body.error?.message ?? `HTTP ${res.status}`;
+    if (res.status === 429 || res.status >= 500 || res.status === 401 || res.status === 403 || /too many requests|rate limit/i.test(msg))
+      throw new EndpointError(`Solana RPC ${method} failed at ${where}: ${msg}`);
+    if (!res.ok || body.error) throw new Error(`Solana RPC ${method} failed: ${msg}`);
     return body.result;
   }
 
