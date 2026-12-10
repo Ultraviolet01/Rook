@@ -118,16 +118,16 @@ export function defaultsText(s: ChatSettings) {
   return [
     `Alerts are on for ${v}${s.highRiskOnHeld ? ", plus ✕ High risk on tokens you hold or watch" : ""}. Max ${s.maxPerHour} an hour${s.quiet ? `, quiet ${s.quiet[0]}:00–${s.quiet[1]}:00 UTC` : ""}.`,
     "",
-    "/settings to change · /check &lt;address&gt; to research any token · /watchlist",
+    "/settings to change · /check &lt;CA&gt; to research any token · /watchlist",
   ].join("\n");
 }
 
 /** Every command with what it does. Also registered as Telegram's "/" menu. */
 export const COMMANDS: [string, string, string][] = [
   ["start", "", "show this list and connect a wallet"],
-  ["check", " &lt;mint address&gt;", "research a token now and get its memo"],
-  ["watch", " &lt;mint&gt;", "watch a token: alerts if its liquidity drains"],
-  ["unwatch", " &lt;mint&gt;", "stop watching a token"],
+  ["check", " &lt;CA&gt;", "research a token by its contract address (CA)"],
+  ["watch", " &lt;CA&gt;", "watch a token: alerts if its liquidity drains"],
+  ["unwatch", " &lt;CA&gt;", "stop watching a token"],
   ["watchlist", "", "the tokens you're watching"],
   ["portfolio", "", "your linked wallet: value, profit, 24h change, risk"],
   ["settings", "", "choose which verdicts alert you"],
@@ -268,7 +268,7 @@ Rook only reads your public balances. /unlink removes it.`);
       case "/watch":
         return this.watchCmd(chat, args[0]);
       case "/unwatch": {
-        if (!args[0]) return void (await api.send(chat, "Send /unwatch followed by a mint address."));
+        if (!args[0]) return void (await api.send(chat, "Send /unwatch followed by the token's contract address (CA)."));
         const ok = store.unwatch(chat, args[0]);
         return void (await api.send(chat, ok ? `Stopped watching ${esc(short(args[0]))}.` : "You weren't watching that token."));
       }
@@ -303,9 +303,9 @@ Rook only reads your public balances. /unlink removes it.`);
   /** /check: one message that is edited from "researching" into the memo card. */
   async check(chat: number, mint: string | undefined, replyTo?: number) {
     const { api } = this.d;
-    if (!mint) return void (await api.send(chat, "Send /check followed by a Solana mint address."));
+    if (!mint) return void (await api.send(chat, "Send /check followed by the token's contract address (CA)."));
     if (!SOL_ADDRESS.test(mint)) {
-      return void (await api.send(chat, "That doesn't look like a Solana address. Check it, or send the token's mint address from CoinGecko or Solscan.", { replyTo }));
+      return void (await api.send(chat, "That doesn't look like a Solana address. Check it, or copy the token's contract address (CA) from CoinGecko or Solscan.", { replyTo }));
     }
     if (this.inflight.has(mint)) return void (await api.send(chat, `Already researching ${esc(short(mint))}. The memo will arrive here.`, { replyTo }));
 
@@ -354,7 +354,7 @@ Rook only reads your public balances. /unlink removes it.`);
   }
 
   private async watchCmd(chat: number, mint: string | undefined) {
-    if (!mint || !SOL_ADDRESS.test(mint)) return void (await this.d.api.send(chat, "Send /watch followed by a Solana mint address."));
+    if (!mint || !SOL_ADDRESS.test(mint)) return void (await this.d.api.send(chat, "Send /watch followed by the token's contract address (CA)."));
     this.addWatch(chat, mint);
     await this.d.api.send(chat, `Watching ${esc(this.cards.get(mint)?.symbol ?? short(mint))}. I'll tell you if its verdict changes or its liquidity drains.`);
   }
@@ -367,7 +367,7 @@ Rook only reads your public balances. /unlink removes it.`);
 
   private async watchlist(chat: number) {
     const rows = this.d.store.watches(chat);
-    if (!rows.length) return void (await this.d.api.send(chat, "You're not watching anything yet. Tap 👁 Watch on any memo, or send /watch &lt;mint&gt;."));
+    if (!rows.length) return void (await this.d.api.send(chat, "You're not watching anything yet. Tap 👁 Watch on any memo, or send /watch &lt;CA&gt;."));
     // Most urgent first: High risk, then everything else by most recent change.
     const rank = (v: string | null) => (v === "High risk" ? 0 : 1);
     rows.sort((a, b) => rank(a.last_verdict) - rank(b.last_verdict) || (b.last_checked ?? "").localeCompare(a.last_checked ?? ""));
