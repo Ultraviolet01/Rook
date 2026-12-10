@@ -73,6 +73,12 @@ export function dropReason(r: string | null): string {
   return r.charAt(0).toUpperCase() + r.slice(1);
 }
 
+export interface AgentTrail {
+  symbol: string | null;
+  decision: { at: string; trigger: string | null; passed: boolean; selected: boolean; score: number; reasons: string[] } | null;
+  run: { at: string; finishedAt: string | null; memoId: string | null; status: string; verdict: string | null; approved: boolean | null; gateReasons: string[]; error: string | null } | null;
+}
+
 export interface ActivityRow {
   mint: string;
   symbol: string | null;
@@ -463,6 +469,20 @@ export class Store {
       .all(sinceIso, sinceIso, Math.min(12, limit)) as { mint: string; symbol: string | null; at: string; reasons: string }[];
     for (const d of drops) out.push({ mint: d.mint, symbol: d.symbol, at: d.at, state: "dropped", detail: dropReason(first(d.reasons)), verdict: null, memoId: null });
     return out.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+  }
+
+  /** The agent's latest triage decision and research run for one token, for the token page. */
+  trail(mint: string): AgentTrail {
+    const arr = (j: string | null) => { try { const v = JSON.parse(j ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return j ? [j] : []; } };
+    const d = this.db.prepare("SELECT at, trigger, passed, selected, score, reasons FROM decisions WHERE mint = ? ORDER BY at DESC LIMIT 1").get(mint) as
+      | { at: string; trigger: string | null; passed: number; selected: number; score: number; reasons: string } | undefined;
+    const r = this.db.prepare("SELECT started_at, finished_at, memo_dir, status, verdict, approved, gate_reasons, error FROM research_runs WHERE mint = ? ORDER BY started_at DESC LIMIT 1").get(mint) as
+      | { started_at: string; finished_at: string | null; memo_dir: string | null; status: string; verdict: string | null; approved: number | null; gate_reasons: string | null; error: string | null } | undefined;
+    return {
+      decision: d ? { at: d.at, trigger: d.trigger, passed: d.passed === 1, selected: d.selected === 1, score: d.score, reasons: arr(d.reasons) } : null,
+      symbol: (this.db.prepare("SELECT symbol FROM tokens WHERE mint = ?").get(mint) as { symbol: string | null } | undefined)?.symbol ?? null,
+      run: r ? { at: r.started_at, finishedAt: r.finished_at, memoId: r.memo_dir ? r.memo_dir.split(/[\\/]/).pop()! : null, status: r.status, verdict: r.verdict, approved: r.approved === null ? null : r.approved === 1, gateReasons: arr(r.gate_reasons), error: r.error } : null,
+    };
   }
 
   /** What the scout did since a time: tokens seen, passed triage, researched, approved and held back. */

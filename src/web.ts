@@ -267,6 +267,8 @@ export function createWeb(d: WebDeps): Server {
         memo: last ? { memoId: last.memoId, at: last.at, approved: last.approved, summary: summaryOf(last.memoId) } : null,
         canResearch: Boolean(d.research),
         address,
+        trail: d.store.trail(mint),
+        from: url.searchParams.get("from") === "activity" ? "activity" : "portfolio",
       }));
     }
 

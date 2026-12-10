@@ -44,7 +44,7 @@ describe("portfolio screen", () => {
         holdings: [{ mint: "W", symbol: "WIF", amount: 120, valueUsd: 400, verdict: null }, { mint: "A", symbol: "BONKR", amount: 1.2e6, valueUsd: 600, verdict: "Strong early signals", cost: { status: "complete", costUsd: 400, pnlUsd: 200, pnlPct: 50 } }],
       } },
       memos: [{ mint: "A", symbol: "BONKR", memoId: "m1", approved: true, verdict: "Strong early signals", status: "done", startedAt: "2026-12-10T00:00:00Z" }], alerts: [], watchlist: [],
-      scout: { last24h: { tokensSeen: 1, passedTriage: 1, researched: 1, approved: 1, heldBack: 0 }, lastHour: { tokensSeen: 1284, researchedAll: 41, approved: 3 } },
+      scout: { last24h: { tokensSeen: 1284, passedTriage: 1, researched: 1, approved: 3, heldBack: 0, researchedAll: 41 }, lastHour: { tokensSeen: 1284, researchedAll: 41, approved: 3 } },
       feed: [
         { mint: "A", symbol: "BONKR", at: "2026-12-10T14:02:00Z", kind: "memo", memoId: "m1", memo: { verdict: "Strong early signals", why: "Deep liquidity, authorities revoked.", price: 0.000412, change24h: 18.4, spark: [1, 2, 3, 2, 4], poolCreatedAt: "2026-12-10T08:00:00Z", dex: "raydium", sources: 12 } },
         { mint: "D", symbol: "WOOF", at: "2026-12-10T13:00:00Z", kind: "drain", memoId: null, memo: null },
@@ -59,7 +59,7 @@ describe("portfolio screen", () => {
       canResearch: true,
     };
     const html = appPage("ready", o);
-    for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert", 'href="/token/W"', "Research this ›", "Raydium", "+18.4%", "12 sources", "Open memo", "Deep liquidity", "Liquidity dropped", "1,284 Seen", "41 Researched", "3 Alerted", "Dropped", "Liquidity &lt; $20K", "<svg class=\"spark\""]) expect(html).toContain(t);
+    for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert", 'href="/token/W"', "Research this ›", "Raydium", "+18.4%", "12 sources", "Open memo", "Deep liquidity", "Liquidity dropped", "1,284 Seen", "41 Researched", "3 Approved", "/token/Z?from=activity", "Disconnect wallet", "Dropped", "Liquidity &lt; $20K", "<svg class=\"spark\""]) expect(html).toContain(t);
   });
 });
 

@@ -5,6 +5,8 @@
 import type { Overview } from "./overview.js";
 import type { TokenMarket } from "./market.js";
 import type { Holding } from "./wallet.js";
+import type { AgentTrail } from "./store.js";
+import { dropReason } from "./store.js";
 import type { MemoSummary } from "./ui.js";
 import { esc, shell } from "./ui.js";
 
@@ -13,6 +15,12 @@ const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 export type AppState = "connect" | "consent" | "ready";
 
 const CSS = `
+.wpill{position:relative}.wbtn{display:inline-flex;gap:8px;align-items:center;background:rgba(255,255,255,.04);border:1px solid var(--line,#2a2a33);color:inherit;border-radius:999px;padding:7px 14px;font-size:14px;cursor:pointer}.wbtn:hover{border-color:#b9a6ff}.wbtn span{font-size:10px;opacity:.6}
+.wmenu{position:fixed;z-index:200;box-shadow:0 18px 50px rgba(0,0,0,.5);min-width:240px;padding:14px;display:flex;flex-direction:column;gap:8px;background:#121218}.wfull{font-size:12px;word-break:break-all;color:var(--muted);margin-bottom:4px}
+.btn.danger{background:rgba(255,92,92,.12);color:#ff8a8a;border:1px solid rgba(255,92,92,.35)}.btn.danger:hover{background:rgba(255,92,92,.2)}
+a.act{text-decoration:none;color:inherit;cursor:pointer}a.act{position:relative;padding-right:38px!important}a.act .chev{position:absolute;right:16px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:20px}a.act:hover .chev{color:#b9a6ff}
+.trail .tl{list-style:none;padding:0;margin:10px 0 0}.trail .tl li{padding:7px 0 7px 22px;position:relative;font-size:14px;border-top:1px solid rgba(255,255,255,.06)}.trail .tl li:before{content:"✕";position:absolute;left:0;color:#ff8a8a}.trail .tl.ok li:before{content:"✓";color:#7ee2a8}
+.trail .st{font:500 12px "JetBrains Mono",monospace;letter-spacing:.08em;color:var(--muted);margin-top:16px}.fnote{font-size:13px;color:var(--muted);margin:-6px 0 18px}
 .app{transition:filter .5s ease}
 .blurred .app{filter:blur(10px) saturate(.8);pointer-events:none;user-select:none}
 .veil{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:rgba(6,6,8,.45)}
@@ -218,12 +226,12 @@ ${m?.why ? `<p class="why">${esc(m.why)}</p>` : ""}
 }
 
 const STATE: Record<string, [string, string]> = {
-  alerted: ["Alerted", "up"], held: ["Held back", "amb"], researching: ["Researching", "vio"], failed: ["Failed", "dn"], dropped: ["Dropped", "m"],
+  alerted: ["Approved", "up"], held: ["Held back", "amb"], researching: ["Researching", "vio"], failed: ["Failed", "dn"], dropped: ["Dropped", "m"],
 };
 const VCOL: Record<string, string> = { "Strong early signals": "up", "Worth watching": "blu", "Interesting but wait": "amb", "High risk": "dn" };
 
 function activityTab(o: Overview) {
-  const h = o.scout.lastHour;
+  const h = o.scout.last24h;
   const seen = h.tokensSeen, researched = h.researchedAll, alerted = h.approved;
   const bar = (n: number, label: string, op: number) =>
     `<div class="fb"><i style="width:${seen ? Math.max(4, (n / seen) * 100) : 4}%;opacity:${op}"></i><span>${n.toLocaleString("en-US")} ${label}</span></div>`;
@@ -231,12 +239,12 @@ function activityTab(o: Overview) {
     const sym = r.symbol ?? r.mint.slice(0, 4);
     const [label, cls] = STATE[r.state];
     const sub = r.state === "alerted" && r.verdict ? `<span class="${VCOL[r.verdict] ?? ""}">${esc(r.verdict)}</span>` : esc(r.detail);
-    const name = r.memoId ? `<a href="/memo/${encodeURIComponent(r.memoId)}">${esc(sym)}</a>` : esc(sym);
-    return `<div class="card act"><div class="ic sm ${ICON_TONE[i % ICON_TONE.length]}">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>
-<div class="an"><div class="sym">${name}</div><div class="sd">${sub}</div></div><div class="ar"><b class="${cls}">${label}</b><span>${hhmm(r.at)}</span></div></div>`;
+    return `<a class="card act" href="/token/${encodeURIComponent(r.mint)}?from=activity"><div class="ic sm ${ICON_TONE[i % ICON_TONE.length]}">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>
+<div class="an"><div class="sym">${esc(sym)}</div><div class="sd">${sub}</div></div><div class="ar"><b class="${cls}">${label}</b><span>${hhmm(r.at)}</span></div><span class="chev" aria-hidden="true">›</span></a>`;
   });
   return `<h1>Agent activity</h1><p class="sub">What Rook looked at in the last 24 hours</p>
-<div class="card lift funnel"><div class="top"><span>FUNNEL · LAST 60 MIN</span></div>${bar(seen, "Seen", 0.35)}${bar(researched, "Researched", 0.65)}${bar(alerted, "Alerted", 1)}</div>
+<div class="card lift funnel"><div class="top"><span>FUNNEL · LAST 24 HOURS</span></div>${bar(seen, "Seen", 0.35)}${bar(researched, "Researched", 0.65)}${bar(alerted, "Approved", 1)}</div>
+<p class="fnote">Approved means the memo passed Rook's checks. It reaches your Telegram only if its verdict is switched on in Settings. Tap any token to see what Rook found.</p>
 <div class="acts">${rows.join("") || `<div class="card empty">Nothing yet. Rook checks for new tokens every few minutes.</div>`}</div>`;
 }
 
@@ -319,6 +327,10 @@ document.addEventListener('click',(e)=>{
   if(t.id==='tg'){const w=window.open('','_blank');post('/api/telegram/connect').then((j)=>{if(j.connected)return location.reload();if(w)w.location=j.url;else location.href=j.url;t.textContent='Waiting for Telegram…';t.disabled=true;
     const poll=setInterval(async()=>{const o=await fetch('/api/overview',{cache:'no-store'}).then((r)=>r.json()).catch(()=>null);if(o&&o.telegram&&o.telegram.connected){clearInterval(poll);location.reload();}},2500);
   }).catch((e)=>{if(w)w.close();$('tgerr').hidden=false;$('tgerr').textContent=e.message;});}
+  const wb=t.closest&&t.closest('#wbtn');if(wb){const m=$('wmenu');if(m.parentElement!==document.body)document.body.appendChild(m);const r=wb.getBoundingClientRect();m.style.top=(r.bottom+8)+'px';m.style.right=(innerWidth-r.right)+'px';m.hidden=!m.hidden;wb.setAttribute('aria-expanded',String(!m.hidden));return;}
+  if(t.id==='wcopy'){navigator.clipboard&&navigator.clipboard.writeText(document.querySelector('.wfull').textContent);t.textContent='Copied ✓';return;}
+  if(t.id==='wdisc'){t.disabled=true;t.textContent='Disconnecting…';fetch('/api/logout',{method:'POST'}).then(()=>location.href='/');return;}
+  if($('wmenu')&&!$('wmenu').hidden&&!(t.closest&&t.closest('.wpill,#wmenu')))$('wmenu').hidden=true;
   if(t.id==='signout')fetch('/api/logout',{method:'POST'}).then(()=>location.reload());
   if(t.closest&&t.closest('[data-open-consent]')){document.body.classList.add('blurred');$('veil').hidden=false;step('consent');}
 });
@@ -373,11 +385,42 @@ export function appPage(state: AppState, o: Overview | null) {
   return shell("Overview", html, {
     css: CSS,
     script: JS + (showVeil ? "document.body.classList.add('blurred');" : ""),
-    nav: o ? `<span class="mono m" style="font-size:14px">${o.wallet.address ? esc(short(o.wallet.address)) : ""}</span>` : `<a class="btn ghost sm" href="/">Back</a>`,
+    nav: o ? walletPill(o.wallet.address) : `<a class="btn ghost sm" href="/">Back</a>`,
   });
 }
 
 // ---------- token page (tap a holding, like a wallet's token screen) ----------
+
+const TRIGGER: Record<string, string> = { new_launch: "New launch", traction: "Older token gaining traction" };
+
+/** Why the agent did what it did with this token: triage, then research and the gate. */
+function trailBox(t: AgentTrail | undefined, sym: string) {
+  if (!t || (!t.decision && !t.run)) return "";
+  const d = t.decision, r = t.run;
+  const runNewer = r && (!d || r.at >= d.at);
+  let head = "", why = "", list = "", ok = false;
+  if (runNewer && r) {
+    if (r.status === "running") { head = "Researching now"; why = `Rook is researching ${esc(sym)}.`; }
+    else if (r.status === "failed") { head = "Research failed"; why = esc(r.error ?? "The research run didn't finish."); }
+    else if (r.approved) { head = "Approved"; ok = true; why = `The memo passed every check${r.verdict ? `. Verdict: <b>${esc(r.verdict)}</b>` : ""}. It's sent to people whose alert settings include that verdict.`; }
+    else { head = "Held back"; why = "Rook researched it, but the memo failed Rook's own checks, so it wasn't sent to anyone:"; list = r.gateReasons.map((x) => `<li>${esc(x)}</li>`).join(""); }
+    if (r.memoId && r.status === "done") list += `</ul><a class="btn ghost sm" style="margin-top:12px" href="/memo/${encodeURIComponent(r.memoId)}">${r.approved ? "Read the memo" : "Read the draft memo, failed figures marked"} ›</a><ul class="tl">`;
+  } else if (d) {
+    if (d.passed && !d.selected) { head = "Queued, not researched"; why = "It passed every triage rule, but the hourly research budget was already used."; list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join(""); ok = true; }
+    else if (d.passed) { head = "Picked for research"; ok = true; why = "It passed every triage rule:"; list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join(""); }
+    else { head = "Dropped at triage"; why = `Rook looked at ${esc(sym)} and didn't research it. It didn't meet these rules:`; list = d.reasons.map((x) => `<li>${esc(dropReason(x))} <span class="m">(${esc(x)})</span></li>`).join(""); }
+  }
+  const tri = d ? `<div class="st">TRIAGE · ${hhmm(d.at)} · ${esc(TRIGGER[d.trigger ?? ""] ?? "Scan")} · score ${d.score}</div>` : "";
+  return `<div class="card box trail"><h3>Agent's decision</h3><span class="vchip ${ok ? "t-green" : head === "Held back" || head.startsWith("Dropped") ? "t-grey" : "t-violet"}"><i>${ok ? "✓" : "–"}</i>${head}</span><p class="why">${why}</p>${list ? `<ul class="tl${ok ? " ok" : ""}">${list}</ul>` : ""}${tri}
+<p class="m" style="margin-top:10px;font-size:13px">Rook drops tokens that are too new, barely traded, thin on liquidity or look wash-traded, and only researches the rest. A memo is approved only if every figure matches its source.</p></div>`;
+}
+
+/** The wallet in the nav: tap it to disconnect. */
+function walletPill(address: string | null) {
+  if (!address) return "";
+  return `<div class="wpill"><button type="button" class="wbtn mono" id="wbtn" aria-haspopup="true" aria-expanded="false">${esc(short(address))}<span aria-hidden="true">▾</span></button>
+<div class="wmenu card" id="wmenu" hidden><div class="wfull mono">${esc(address)}</div><button type="button" class="btn ghost sm" id="wcopy">Copy address</button><button type="button" class="btn danger sm" id="wdisc">Disconnect wallet</button></div></div>`;
+}
 
 export interface TokenView {
   mint: string;
@@ -387,6 +430,8 @@ export interface TokenView {
   memo: { memoId: string; at: string; approved: boolean; summary: MemoSummary | null } | null;
   canResearch: boolean;
   address: string | null;
+  trail?: AgentTrail;
+  from?: "activity" | "portfolio";
 }
 
 const TOKEN_CSS = `
@@ -428,14 +473,15 @@ const compactUsd = (n: number | null) => (n === null ? "–" : n >= 1e9 ? `$${+(
 export function tokenPage(v: TokenView) {
   const m = v.market;
   const h = v.position;
-  const sym = m?.symbol ?? h?.symbol ?? v.mint.slice(0, 4);
+  const sym = m?.symbol ?? h?.symbol ?? v.trail?.symbol ?? v.mint.slice(0, 4);
   const name = m?.name ?? h?.name ?? sym;
   const ch = m?.change24h ?? h?.change24hPct ?? null;
   const up = (ch ?? 0) >= 0;
   const initials = `<div class="ic t-violet">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>`;
   // The logo sits over the initials; if it can't load, it removes itself and the initials show.
   const icon = `<span class="tlogo">${initials}${m?.image ? `<img src="${esc(m.image)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>`;
-  const hero = `<a class="back" href="/overview#portfolio">‹ Portfolio</a>
+  const hero = v.from === "activity" ? `<a class="back" href="/overview#activity">‹ Agent activity</a>` : `<a class="back" href="/overview#portfolio">‹ Portfolio</a>`;
+  const hero2 = `
 <div class="th">${icon}<div><h1>${esc(name)}</h1><div class="s">${esc(sym)} · ${esc(v.mint.slice(0, 4))}…${esc(v.mint.slice(-4))}</div></div></div>
 <div class="tprice">${price(m?.price ?? h?.priceUsd ?? null)}</div>
 ${ch !== null ? `<div class="tchg ${up ? "up" : "dn"}">${up ? "+" : "−"}${Math.abs(ch).toFixed(2)}% · 24h</div>` : ""}
@@ -480,11 +526,11 @@ ${researchBtn("Research this token", "primary") || `<p class="m" style="margin-t
 <div><span>Main pool</span><b>${esc(m.dex ? (DEX[m.dex] ?? m.dex) : "–")}</b></div><div><span>Fully diluted value</span><b>${compactUsd(m.fdv)}</b></div></div></div>`
     : "";
 
-  const body = `<div class="wrap tp">${hero}<div class="tgrid"><div>${pos}${rook}</div><div>${about}</div></div>
-<p class="src">Prices and charts by CoinGecko · balances from Solana</p></div>${tabBar("portfolio")}`;
+  const body = `<div class="wrap tp">${hero}${hero2}<div class="tgrid"><div>${trailBox(v.trail, sym)}${pos}${rook}</div><div>${about}</div></div>
+<p class="src">Prices and charts by CoinGecko · balances from Solana</p></div>${tabBar(v.from === "activity" ? "activity" : "portfolio")}`;
   return shell(sym, body, {
     css: CSS + TOKEN_CSS,
     script: JS,
-    nav: v.address ? `<span class="mono m" style="font-size:14px">${esc(short(v.address))}</span>` : "",
+    nav: walletPill(v.address),
   });
 }
