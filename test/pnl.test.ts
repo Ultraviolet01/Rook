@@ -59,7 +59,7 @@ describe("portfolio screen", () => {
       canResearch: true,
     };
     const html = appPage("ready", o);
-    for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert", 'data-research="W"', "Research this ›", "Raydium", "+18.4%", "12 sources", "Open memo", "Deep liquidity", "Liquidity dropped", "1,284 Seen", "41 Researched", "3 Alerted", "Dropped", "Liquidity &lt; $20K", "<svg class=\"spark\""]) expect(html).toContain(t);
+    for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert", 'href="/token/W"', "Research this ›", "Raydium", "+18.4%", "12 sources", "Open memo", "Deep liquidity", "Liquidity dropped", "1,284 Seen", "41 Researched", "3 Alerted", "Dropped", "Liquidity &lt; $20K", "<svg class=\"spark\""]) expect(html).toContain(t);
   });
 });
 

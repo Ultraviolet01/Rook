@@ -3,7 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import { landingPage, memoPage, memoSummary, shell, type MemoSummary } from "./ui.js";
-import { appPage } from "./app-ui.js";
+import { appPage, tokenPage } from "./app-ui.js";
+import { tokenMarket, type TokenMarket } from "./market.js";
+import type { CoinGecko } from "./coingecko.js";
 import { memoHash } from "./report.js";
 import { isSolanaAddress, newNonce, SIGN_IN_TTL_MS, signInMessage, verifySignature } from "./siws.js";
 import { buildOverview, type Overview } from "./overview.js";
@@ -29,6 +31,8 @@ export interface WebDeps {
   /** Wallet analytics for the overview (cache it: it prices the whole wallet). */
   analyze?: (owner: string) => Promise<WalletAnalytics>;
   /** Research a token now (the same pipeline as /check): records the run and returns the memo card. */
+  /** CoinGecko client for token pages (price, chart, stats). */
+  cg?: Pick<CoinGecko, "onchainToken" | "onchainPoolOhlcv">;
   research?: (mint: string, onStep: (step: string) => void, trigger: string) => Promise<{ memoId?: string; verdict: string | null; approved: boolean }>;
   now?: () => number;
 }
@@ -152,7 +156,7 @@ function send(res: ServerResponse, status: number, body: string, type = "text/ht
     "referrer-policy": "no-referrer",
     "x-frame-options": "DENY",
     "content-security-policy":
-      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:",
+      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: https://assets.geckoterminal.com https://coin-images.coingecko.com",
   });
   res.end(body);
 }
@@ -179,6 +183,16 @@ export function createWeb(d: WebDeps): Server {
   // Memo summaries for alert cards. Memos never change once written, so they're cached by id.
   const summaries = new Map<string, MemoSummary | null>();
   const jobs = new Map<string, ResearchJob>();
+  const markets = new Map<string, { at: number; v: Promise<TokenMarket> }>();
+  const marketOf = (mint: string) => {
+    const hit = markets.get(mint);
+    if (hit && now() - hit.at < 60_000) return hit.v;
+    const v = tokenMarket(d.cg!, mint);
+    markets.set(mint, { at: now(), v });
+    v.catch(() => markets.delete(mint));
+    if (markets.size > 300) markets.delete(markets.keys().next().value!);
+    return v;
+  };
   const summaryOf = (id: string): MemoSummary | null => {
     if (summaries.has(id)) return summaries.get(id)!;
     const dir = memoDir(id);
@@ -230,6 +244,30 @@ export function createWeb(d: WebDeps): Server {
       if (chat === null) return send(res, 200, appPage("connect", null));
       const overview = await buildOverview(chat, { store: d.store, analyze: d.analyze, memoSummary: summaryOf, canResearch: Boolean(d.research), now });
       return send(res, 200, appPage(overview.settings.walletScan === "pending" ? "consent" : "ready", overview));
+    }
+
+    // A token's page: price and chart, the user's position, and Rook's research on it.
+    const tokenMatch = path.match(/^\/token\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
+    if (req.method === "GET" && tokenMatch) {
+      const chat = sessionChat();
+      if (chat === null) return send(res, 302, "", "text/plain", { location: "/overview" });
+      const mint = tokenMatch[1];
+      const address = d.store.wallet(chat);
+      const scan = d.store.settings(chat).walletScan;
+      const [market, analytics] = await Promise.all([
+        d.cg ? marketOf(mint).then((m) => ({ m, e: null }), () => ({ m: null, e: "Couldn't load market data right now." })) : Promise.resolve({ m: null, e: null }),
+        address && d.analyze && (scan === undefined || scan === "allowed") ? d.analyze(address).catch(() => null) : Promise.resolve(null),
+      ]);
+      const last = d.store.latestMemos([mint]).get(mint);
+      return send(res, 200, tokenPage({
+        mint,
+        market: market.m,
+        marketError: market.e,
+        position: analytics?.holdings.find((h) => h.mint === mint) ?? null,
+        memo: last ? { memoId: last.memoId, at: last.at, approved: last.approved, summary: summaryOf(last.memoId) } : null,
+        canResearch: Boolean(d.research),
+        address,
+      }));
     }
 
     // Web sign-in (no Telegram): the same Sign in with Solana message, tied to the wallet instead of a chat.

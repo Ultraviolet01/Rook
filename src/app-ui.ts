@@ -3,6 +3,9 @@
  * blurred app, then the app: Portfolio (main screen), Alerts, Activity and Settings, from the Lift designs.
  */
 import type { Overview } from "./overview.js";
+import type { TokenMarket } from "./market.js";
+import type { Holding } from "./wallet.js";
+import type { MemoSummary } from "./ui.js";
 import { esc, shell } from "./ui.js";
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
@@ -48,7 +51,7 @@ background:conic-gradient(from 0deg,#b9a6ff,#7aa2ff,#4ade80,#f5b544,#b9a6ff);ani
 .pnl>span{white-space:nowrap}.pnl b{white-space:nowrap;font:600 22px "JetBrains Mono",monospace}
 .up{color:var(--green)}.dn{color:var(--red)}
 .note{font-size:12.5px;color:var(--dim);margin-top:8px}
-.hold{display:grid;grid-template-columns:44px 1fr auto;gap:4px 16px;padding:18px 20px;margin-bottom:12px;align-items:start}
+.hold{color:inherit;text-decoration:none;transition:transform .15s,border-color .15s}.hold:hover{border-color:rgba(255,255,255,.18)}.hold:active{transform:scale(.99)}.hold{display:grid;grid-template-columns:44px 1fr auto;gap:4px 16px;padding:18px 20px;margin-bottom:12px;align-items:start}
 .ic{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font:700 15px Inter,sans-serif;border:2px solid var(--c,#8b8b94);color:var(--c,#d4d4d8);background:#0c0c0f;grid-row:span 3}
 .hold .sym{font:600 19px Inter,sans-serif}.hold .val{font:500 19px "JetBrains Mono",monospace;text-align:right}
 .hold .amt{font:14px "JetBrains Mono",monospace;color:var(--muted)}.hold .gain{font:500 14px "JetBrains Mono",monospace;text-align:right}
@@ -113,7 +116,7 @@ const ICONS: Record<string, string> = {
 };
 const TABS = ["alerts", "activity", "portfolio", "settings"] as const;
 const tabBar = (on: string) =>
-  `<nav class="tabs" aria-label="App">${TABS.map((t) => `<a href="#${t}" data-go="${t}"${t === on ? ' class="on" aria-current="page"' : ""}><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[t]}</svg></span>${t[0].toUpperCase() + t.slice(1)}</a>`).join("")}</nav>`;
+  `<nav class="tabs" aria-label="App">${TABS.map((t) => `<a href="/overview#${t}" data-go="${t}"${t === on ? ' class="on" aria-current="page"' : ""}><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[t]}</svg></span>${t[0].toUpperCase() + t.slice(1)}</a>`).join("")}</nav>`;
 
 /** Skeleton shown behind onboarding: the shape of the Portfolio screen, no data. */
 const SKELETON = `<div class="wrap ov"><h1>Portfolio</h1><p class="sub">Connect a wallet to begin</p>
@@ -156,15 +159,13 @@ function portfolioTab(o: Overview) {
     const paid = c?.status === "complete" && c.costUsd !== null ? `<span class="paid">Paid ${money(c.costUsd)}</span>` : "<span></span>";
     const memo = memoFor.get(h.mint);
     const isSol = h.mint.startsWith("So1111");
-    const link = memo
-      ? `<a class="lnk" href="/memo/${encodeURIComponent(memo)}">Memo ›</a>`
-      : isSol ? "" : o.canResearch ? `<button type="button" class="lnk rbtn" data-research="${esc(h.mint)}" data-sym="${esc(sym)}">Research this ›</button>` : `<span class="lnk off">Not researched yet</span>`;
+    const link = memo ? `<span class="lnk">Memo ›</span>` : isSol ? `<span class="lnk off">›</span>` : o.canResearch ? `<span class="lnk">Research this ›</span>` : `<span class="lnk off">Not researched yet</span>`;
     const held = o.holdingMemos?.[h.mint];
     const heldChip = !h.verdict && held && !held.approved ? `<span class="vchip t-grey"><i>–</i>Held back</span>` : "";
     const chip = h.verdict ? `<span class="vchip ${tone}"><i>${RANK[h.verdict]}</i>${esc(h.verdict)}</span>` : heldChip || paid;
-    return `<div class="card hold ${tone ? `tint ${tone}` : ""}"><div class="ic ${ICON_TONE[i % ICON_TONE.length]}">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>
+    return `<a class="card hold ${tone ? `tint ${tone}` : ""}" href="/token/${encodeURIComponent(h.mint)}" aria-label="${esc(sym)}: open"><div class="ic ${ICON_TONE[i % ICON_TONE.length]}">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>
 <div><div class="sym">${esc(sym)}</div><div class="amt">${compact(h.amount)}</div></div><div><div class="val">${h.valueUsd === null ? "–" : money(h.valueUsd)}</div>${gain}</div>
-<div class="foot">${chip}${h.verdict || heldChip ? paid : ""}${link}</div><div class="rprog" hidden></div></div>`;
+<div class="foot">${chip}${h.verdict || heldChip ? paid : ""}${link}</div></a>`;
   });
   return `<div class="pin">${head}${total}<div class="sec">Holdings</div></div><div class="hold-grid">${rows.join("") || `<div class="card empty">Nothing priced in this wallet.</div>`}</div>
 <p class="note">${a.tokenCount} tokens · ${a.unpricedCount} without a price · balances from Solana, prices by CoinGecko</p>`;
@@ -343,16 +344,19 @@ document.addEventListener('click',(e)=>{const c=e.target.closest&&e.target.close
 setInterval(()=>{if(location.hash==='#activity'&&!document.hidden&&!document.body.classList.contains('blurred'))location.reload();},60000);
 // Research a holding: start (or join) a job, show its steps, then reload to show the memo.
 async function research(btn){
-  const card=btn.closest('.hold');const box=card.querySelector('.rprog');const mint=btn.dataset.research;
+  const box=btn.nextElementSibling;const mint=btn.dataset.research;
   btn.disabled=true;btn.textContent='Researching…';box.hidden=false;box.innerHTML='<div class="shimmer">Rook is researching '+btn.dataset.sym.replace(/[<>&]/g,'')+'… about 1–3 minutes</div><ol></ol>';
   const show=(j)=>{const ol=box.querySelector('ol');if(ol)ol.innerHTML=(j.steps||[]).slice(-4).map((s)=>'<li>'+s.replace(/[<>&]/g,'')+'</li>').join('');};
   const fail=(m)=>{box.innerHTML='<p class="err">'+m.replace(/[<>&]/g,'')+'</p>';btn.disabled=false;btn.textContent='Try again ›';};
   let j;try{j=await post('/api/research',{mint});}catch(e){return fail(e.message);}
-  const finish=(j)=>{if(j.status==='done'){box.querySelector('.shimmer')&&(box.querySelector('.shimmer').textContent='Done: '+(j.approved?(j.verdict||'memo ready'):'held back by Rook’s checks'));setTimeout(()=>{location.hash='portfolio';location.reload();},900);return true;}
+  const finish=(j)=>{if(j.status==='done'){box.querySelector('.shimmer')&&(box.querySelector('.shimmer').textContent='Done: '+(j.approved?(j.verdict||'memo ready'):'held back by Rook’s checks'));setTimeout(()=>location.reload(),900);return true;}
     if(j.status==='failed'){fail(j.error||'Research failed.');return true;}show(j);return false;};
   if(finish(j))return;
   const t=setInterval(async()=>{const r=await fetch('/api/research/'+mint,{cache:'no-store'}).then((r)=>r.json()).catch(()=>null);if(r&&finish(r))clearInterval(t);},2500);
 }
+document.addEventListener('click',(e)=>{const r=e.target.closest&&e.target.closest('[data-r]');if(!r)return;
+  for(const b of document.querySelectorAll('[data-r]')){b.classList.toggle('on',b===r);b.setAttribute('aria-pressed',String(b===r));}
+  for(const c of document.querySelectorAll('[data-range]'))c.hidden=c.dataset.range!==r.dataset.r;});
 document.addEventListener('click',(e)=>{const b=e.target.closest&&e.target.closest('[data-research]');if(b&&!b.disabled)research(b);});
 let tries=0;(function wait(){if(providers().length||++tries>15)return initConnect();setTimeout(wait,100);})();
 `;
@@ -370,5 +374,117 @@ export function appPage(state: AppState, o: Overview | null) {
     css: CSS,
     script: JS + (showVeil ? "document.body.classList.add('blurred');" : ""),
     nav: o ? `<span class="mono m" style="font-size:14px">${o.wallet.address ? esc(short(o.wallet.address)) : ""}</span>` : `<a class="btn ghost sm" href="/">Back</a>`,
+  });
+}
+
+// ---------- token page (tap a holding, like a wallet's token screen) ----------
+
+export interface TokenView {
+  mint: string;
+  market: TokenMarket | null;
+  marketError: string | null;
+  position: Holding | null;
+  memo: { memoId: string; at: string; approved: boolean; summary: MemoSummary | null } | null;
+  canResearch: boolean;
+  address: string | null;
+}
+
+const TOKEN_CSS = `
+.tp{max-width:760px;margin:0 auto;padding-top:4px;padding-bottom:120px}
+.back{display:inline-flex;gap:6px;align-items:center;color:var(--muted);text-decoration:none;font:500 15px Inter,sans-serif;margin:4px 0 18px}
+.back:hover{color:var(--text)}
+.th{display:flex;gap:14px;align-items:center}.tlogo{position:relative;width:52px;height:52px;flex:none}.tlogo img,.tlogo .ic{position:absolute;inset:0;width:52px;height:52px;border-radius:50%}.tlogo img{background:#0c0c0f}.th .ic{grid-row:auto;font-size:17px}
+.th h1{font:400 40px/1 "Instrument Serif",Georgia,serif;margin:0}.th .s{font:14px "JetBrains Mono",monospace;color:var(--muted);margin-top:4px}
+.tprice{font:600 44px/1.1 "JetBrains Mono",monospace;letter-spacing:-.02em;margin:22px 0 4px}
+.tchg{font:500 16px "JetBrains Mono",monospace}
+.chart{margin:18px 0 6px}.chart svg{width:100%;height:170px;display:block}
+.ranges{display:flex;gap:8px;justify-content:center;margin:8px 0 6px}
+.ranges button{padding:7px 16px;border-radius:16px;border:0;background:none;color:var(--muted);font:600 14px Inter,sans-serif;cursor:pointer}
+.ranges button.on{background:#26262b;color:var(--text)}
+.box{padding:20px 22px;margin-top:16px}.box h3{font:500 13px "JetBrains Mono",monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:12px}
+.kv2{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px}.kv2 div span{display:block;font-size:13px;color:var(--muted)}.kv2 div b{font:500 18px "JetBrains Mono",monospace}
+.rk .why{font-size:17px;margin:14px 0 6px}
+.ck{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:15px}.ck:last-of-type{border:0}
+.ck b{font:500 14px "JetBrains Mono",monospace}.ck .pass{color:var(--green)}.ck .warn{color:var(--amber)}.ck .fail{color:var(--red)}.ck .unknown{color:var(--muted)}
+.rk .btn{width:100%;margin-top:16px}
+.rk .meta{font:12.5px "JetBrains Mono",monospace;color:var(--muted);margin-top:12px}
+.rprog{margin-top:14px;padding:14px 16px;border-radius:14px;background:color-mix(in srgb,var(--violet) 9%,transparent);border:1px solid color-mix(in srgb,var(--violet) 28%,transparent)}
+.rprog .shimmer{font-size:16px}.rprog ol{list-style:none;margin:10px 0 0;font:13px "JetBrains Mono",monospace;color:var(--muted)}
+.rprog li{padding:2px 0}.rprog li::before{content:"✓ ";color:var(--green)}.rprog li:last-child::before{content:"● ";color:var(--violet)}.rprog .err{margin:0}
+.src{font-size:12.5px;color:var(--dim);margin-top:18px;text-align:center}
+@media (min-width:900px){.tp{padding-top:56px;max-width:1040px}.tgrid{display:grid;grid-template-columns:1.3fr 1fr;gap:0 20px;align-items:start}.tgrid .box:first-child{margin-top:16px}}`;
+
+function bigChart(points: [number, number][], up: boolean) {
+  if (points.length < 2) return `<p class="m" style="text-align:center;padding:60px 0">No price history yet.</p>`;
+  const w = 600, h = 170, v = points.map((p) => p[1]), lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+  const pts = points.map(([, y], i) => `${((i / (points.length - 1)) * w).toFixed(1)},${(h - 8 - ((y - lo) / span) * (h - 16)).toFixed(1)}`).join(" ");
+  const c = up ? "var(--green)" : "var(--red)";
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Price chart"><defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>
+<polygon points="0,${h} ${pts} ${w},${h}" fill="url(#cg)"/><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+const compactUsd = (n: number | null) => (n === null ? "–" : n >= 1e9 ? `$${+(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${+(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${+(n / 1e3).toFixed(1)}K` : `$${n.toFixed(2)}`);
+
+export function tokenPage(v: TokenView) {
+  const m = v.market;
+  const h = v.position;
+  const sym = m?.symbol ?? h?.symbol ?? v.mint.slice(0, 4);
+  const name = m?.name ?? h?.name ?? sym;
+  const ch = m?.change24h ?? h?.change24hPct ?? null;
+  const up = (ch ?? 0) >= 0;
+  const initials = `<div class="ic t-violet">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>`;
+  // The logo sits over the initials; if it can't load, it removes itself and the initials show.
+  const icon = `<span class="tlogo">${initials}${m?.image ? `<img src="${esc(m.image)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>`;
+  const hero = `<a class="back" href="/overview#portfolio">‹ Portfolio</a>
+<div class="th">${icon}<div><h1>${esc(name)}</h1><div class="s">${esc(sym)} · ${esc(v.mint.slice(0, 4))}…${esc(v.mint.slice(-4))}</div></div></div>
+<div class="tprice">${price(m?.price ?? h?.priceUsd ?? null)}</div>
+${ch !== null ? `<div class="tchg ${up ? "up" : "dn"}">${up ? "+" : "−"}${Math.abs(ch).toFixed(2)}% · 24h</div>` : ""}
+<div class="chart"><div data-range="day">${bigChart(m?.chart.day ?? [], up)}</div><div data-range="month" hidden>${bigChart(m?.chart.month ?? [], (m?.chart.month.at(-1)?.[1] ?? 0) >= (m?.chart.month[0]?.[1] ?? 0))}</div></div>
+<div class="ranges" role="group" aria-label="Chart range"><button type="button" class="on" data-r="day" aria-pressed="true">1D</button><button type="button" data-r="month" aria-pressed="false">1M</button></div>
+${v.marketError ? `<p class="err" style="text-align:center">${esc(v.marketError)}</p>` : ""}`;
+
+  const c = h?.cost;
+  const pos = h
+    ? `<div class="card box"><h3>Your position</h3><div class="kv2">
+<div><span>Value</span><b>${h.valueUsd === null ? "–" : money(h.valueUsd)}</b></div>
+<div><span>Amount</span><b>${compact(h.amount)}</b></div>
+<div><span>Paid</span><b>${c?.status === "complete" && c.costUsd !== null ? money(c.costUsd) : "–"}</b></div>
+<div><span>Unrealized profit</span><b class="${c?.pnlUsd !== null && c?.pnlUsd !== undefined ? (c.pnlUsd >= 0 ? "up" : "dn") : ""}">${c?.status === "complete" && c.pnlUsd !== null ? `${signed(c.pnlUsd)}${pct(c.pnlPct)}` : "–"}</b></div>
+</div>${c?.status !== "complete" && !v.mint.startsWith("So1111") ? `<p class="note">${c?.status === "partial" ? "Part of this token's history couldn't be traced, so profit isn't shown." : "Rook couldn't find what you paid for this token on-chain."}</p>` : c?.firstBuyAt ? `<p class="note">Since your first buy on ${esc(c.firstBuyAt.slice(0, 10))} · an estimate from on-chain history</p>` : ""}</div>`
+    : "";
+
+  const s = v.memo?.summary ?? null;
+  const verdict = s?.verdict ?? null;
+  const held = v.memo && !v.memo.approved;
+  const tone = held ? "t-grey" : verdict ? TONE[verdict] : "t-violet";
+  const stale = v.memo ? Date.now() - Date.parse(v.memo.at) > 6 * 3_600_000 : false;
+  const researchBtn = (label: string, cls: string) =>
+    v.canResearch && !v.mint.startsWith("So1111") ? `<button type="button" class="btn ${cls}" data-research="${esc(v.mint)}" data-sym="${esc(sym)}">${label}</button><div class="rprog" hidden></div>` : "";
+  const rook = v.memo && s
+    ? `<div class="card box rk tint ${tone}"><h3>Rook's research</h3>
+${held ? `<span class="vchip t-grey"><i>–</i>Held back</span><p class="why">Rook wrote a memo but it failed Rook's own checks${s.heldReason ? `: ${esc(s.heldReason)}` : "."} Read it as a draft.</p>` : verdict ? `<span class="vchip ${tone}"><i>${RANK[verdict]}</i>${esc(verdict)}</span><p class="why">${esc(s.why)}</p>` : ""}
+${s.checks.map((k) => `<div class="ck"><span>${esc(k.label)}</span><b class="${k.status}">${esc(k.value)}</b></div>`).join("")}
+<a class="btn primary" href="/memo/${encodeURIComponent(v.memo.memoId)}">Read the full memo ›</a>
+${stale ? researchBtn("Research again", "ghost") : ""}
+<p class="meta">Researched ${hhmm(v.memo.at)} on ${esc(v.memo.at.slice(0, 10))} · ${s.sources} sources</p></div>`
+    : v.mint.startsWith("So1111")
+      ? ""
+      : `<div class="card box rk tint t-violet"><h3>Rook's research</h3><p class="why">Rook hasn't researched ${esc(sym)} yet.</p>
+<p class="m">Rook checks who controls the token, whether you can get out, who's behind it, and the market, and cites every number to its source. It takes 1–3 minutes.</p>
+${researchBtn("Research this token", "primary") || `<p class="m" style="margin-top:12px">Research isn't available on this server.</p>`}</div>`;
+
+  const about = m
+    ? `<div class="card box"><h3>About</h3><div class="kv2">
+<div><span>Market cap</span><b>${compactUsd(m.marketCap ?? m.fdv)}</b></div><div><span>Liquidity</span><b>${compactUsd(m.liquidity)}</b></div>
+<div><span>Volume 24h</span><b>${compactUsd(m.volume24h)}</b></div><div><span>Pool age</span><b>${esc((age(m.poolCreatedAt) ?? "–").replace(" old", ""))}</b></div>
+<div><span>Main pool</span><b>${esc(m.dex ? (DEX[m.dex] ?? m.dex) : "–")}</b></div><div><span>Fully diluted value</span><b>${compactUsd(m.fdv)}</b></div></div></div>`
+    : "";
+
+  const body = `<div class="wrap tp">${hero}<div class="tgrid"><div>${pos}${rook}</div><div>${about}</div></div>
+<p class="src">Prices and charts by CoinGecko · balances from Solana</p></div>${tabBar("portfolio")}`;
+  return shell(sym, body, {
+    css: CSS + TOKEN_CSS,
+    script: JS,
+    nav: v.address ? `<span class="mono m" style="font-size:14px">${esc(short(v.address))}</span>` : "",
   });
 }

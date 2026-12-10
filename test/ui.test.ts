@@ -43,3 +43,20 @@ describe("app page script", () => {
     expect(() => new Function(js)).not.toThrow();
   });
 });
+
+import { tokenPage } from "../src/app-ui.js";
+describe("token page", () => {
+  const market = { mint: "MINT1111111111111111111111111111111", name: "Neuralese", symbol: "NEURALESE", image: null, price: 0.0000304, change24h: -64, marketCap: null, fdv: 30471, liquidity: 6692, volume24h: 83031, poolCreatedAt: "2026-06-09T19:19:51Z", dex: "pumpswap", chart: { day: [[1, 1], [2, 2]] as [number, number][], month: [] } };
+  const position: any = { mint: market.mint, symbol: "NEURALESE", name: "Neuralese", amount: 25e6, valueUsd: 928.53, priceUsd: 0.00003, change24hPct: -64, verdict: null, cost: { status: "complete", costUsd: 564.32, pnlUsd: 364.21, pnlPct: 64.5, firstBuyAt: "2026-12-10T04:29:53Z" } };
+  it("offers research when Rook hasn't looked at the token", () => {
+    const html = tokenPage({ mint: market.mint, market, marketError: null, position, memo: null, canResearch: true, address: null });
+    for (const t of ["Neuralese", "‹ Portfolio", "Your position", "$928.53", "Paid", "$564.32", "+$364.21", "Rook hasn't researched NEURALESE yet", `data-research="${market.mint}"`, "Liquidity", "$6.7K", "PumpSwap", "1D", "1M"]) expect(html).toContain(t);
+    expect(() => new Function(html.match(/<script>([\s\S]*)<\/script>/)![1])).not.toThrow();
+  });
+  it("shows the verdict, checks and memo link when there is a memo", () => {
+    const summary: any = { verdict: "Worth watching", why: "Deep liquidity.", checks: [{ label: "Mint authority", value: "revoked", status: "pass" }], sources: 12, heldReason: null };
+    const html = tokenPage({ mint: market.mint, market, marketError: null, position: null, memo: { memoId: "m1", at: new Date().toISOString(), approved: true, summary }, canResearch: true, address: null });
+    for (const t of ["Worth watching", "Deep liquidity.", "Mint authority", "revoked", "/memo/m1", "12 sources"]) expect(html).toContain(t);
+    expect(html).not.toContain("Research again");
+  });
+});

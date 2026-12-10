@@ -231,6 +231,10 @@ export interface MemoSummary {
   poolCreatedAt: string | null;
   dex: string | null;
   sources: number;
+  /** Safety checks with plain labels, for the token page. */
+  checks: { label: string; value: string; status: Check["status"] }[];
+  /** Set when the memo failed Rook's own checks. */
+  heldReason: string | null;
 }
 
 /** Shortens text at a word boundary. */
@@ -256,6 +260,8 @@ export function memoSummary(report: string, items: Evidence[]): MemoSummary {
     poolCreatedAt: typeof p0.created_at === "string" ? p0.created_at : null,
     dex: typeof p0.dex === "string" ? p0.dex : null,
     sources: items.length,
+    checks: f.checks.map((c) => ({ label: CHECK_LABEL[c.id] ?? c.label, value: checkValue(c), status: c.status })),
+    heldReason: report.match(/\*\*Gate: not approved\.\*\*\s*(.*)/)?.[1] ?? null,
   };
 }
 

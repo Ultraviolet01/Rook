@@ -161,6 +161,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
       onWalletLinked: (chat, address) => bot.walletLinked(chat, address),
       verifyAnchor,
       analyze: (owner) => analyze(owner),
+      cg,
       research: (mint, onStep, trigger) => research(mint, mint, onStep, true, trigger),
     }).listen(port, () => log(`web app on :${port} (public URL ${webUrl})`));
   } else {
