@@ -136,6 +136,8 @@ Set `ROOK_WEB_URL` (and `PORT`) and `rook bot` also serves a small web app:
 
 **Anchoring every alert.** When the anchor keypair exists (`rook keygen`, then fund it on devnet), every approved memo is anchored before it is sent, and its card says "fingerprint recorded on Solana". If anchoring fails the memo is still sent, without that line.
 
+**Watch my holdings (opt-in, off by default).** In /settings a user can turn on holdings watching. Only then, and only with a wallet they linked by signing, Rook keeps their top 10 tokens (worth $10+, stablecoins skipped) on their watchlist: hourly liquidity-drain alerts and High risk alerts. Turning it off or /unlink removes those watches; manual watches are kept.
+
 ## Deeper checks (no extra services)
 
 Besides the five gate checks, the agent can dig further with data Rook already has:

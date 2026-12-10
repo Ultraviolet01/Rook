@@ -53,6 +53,8 @@ export interface ChatSettings {
   /** Alert when a watched token's liquidity falls by at least drainPct within a check interval. */
   drainAlerts: boolean;
   maxPerHour: number;
+  /** Opt-in: keep the linked wallet's main holdings on the watchlist (liquidity drains, High risk). Off by default. */
+  watchHoldings: boolean;
   /** Quiet hours in UTC, [start, end). Null disables them. */
   quiet: [number, number] | null;
 }
@@ -62,6 +64,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
   highRiskOnHeld: true,
   drainAlerts: true,
   maxPerHour: 6,
+  watchHoldings: false,
   quiet: null,
 };
 
@@ -73,6 +76,8 @@ export interface WatchRow {
   last_verdict: string | null;
   last_liquidity: number | null;
   last_checked: string | null;
+  /** 1 when added automatically from the linked wallet's holdings. */
+  via_holdings?: number;
 }
 
 export class Store {
@@ -86,6 +91,27 @@ export class Store {
     // Databases created before the gate existed get its columns added.
     const cols = (this.db.prepare("PRAGMA table_info(research_runs)").all() as { name: string }[]).map((c) => c.name);
     if (!cols.includes("approved")) this.db.exec("ALTER TABLE research_runs ADD COLUMN approved INTEGER; ALTER TABLE research_runs ADD COLUMN gate_reasons TEXT;");
+    const wcols = (this.db.prepare("PRAGMA table_info(watches)").all() as { name: string }[]).map((c) => c.name);
+    if (!wcols.includes("via_holdings")) this.db.exec("ALTER TABLE watches ADD COLUMN via_holdings INTEGER NOT NULL DEFAULT 0;");
+  }
+
+  /** Make the holdings-based watches match `mints`: add new ones, drop ones no longer held. Manual watches are never touched. */
+  syncHoldingWatches(chatId: number, held: { mint: string; symbol: string | null }[], at: string) {
+    const keep = new Set(held.map((h) => h.mint));
+    for (const w of this.watches(chatId)) if (w.via_holdings && !keep.has(w.mint)) this.unwatch(chatId, w.mint);
+    const ins = this.db.prepare(`INSERT INTO watches (chat_id, mint, symbol, added_at, last_checked, via_holdings) VALUES (?, ?, ?, ?, ?, 1)
+      ON CONFLICT(chat_id, mint) DO NOTHING`);
+    for (const h of held) ins.run(chatId, h.mint, h.symbol, at, at);
+  }
+
+  clearHoldingWatches(chatId: number) {
+    this.db.prepare("DELETE FROM watches WHERE chat_id = ? AND via_holdings = 1").run(chatId);
+  }
+
+  /** Chats that opted in to holdings watching and have a linked wallet. */
+  holdingWatchChats(): { chatId: number; wallet: string }[] {
+    const rows = this.db.prepare("SELECT chat_id, wallet FROM chats WHERE wallet IS NOT NULL").all() as { chat_id: number; wallet: string }[];
+    return rows.filter((r) => this.settings(r.chat_id).watchHoldings).map((r) => ({ chatId: r.chat_id, wallet: r.wallet }));
   }
 
   recordSighting(c: Candidate, at: string) {

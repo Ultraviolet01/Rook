@@ -195,3 +195,18 @@ describe("holders get High risk alerts", () => {
     expect(api.sent.at(-1)!.html).toContain("You hold 12,400 (1.24% of supply)");
   });
 });
+
+describe("holdings watching (opt-in)", () => {
+  it("adds nothing unless the user turned it on, and syncs/clears without touching manual watches", () => {
+    const store = new Store(":memory:");
+    store.addChat(1, "2026-12-09T00:00:00Z");
+    expect(store.settings(1).watchHoldings).toBe(false);
+    expect(store.holdingWatchChats()).toEqual([]);
+    store.watch(1, "MANUAL", "MAN", "t", null, null);
+    store.syncHoldingWatches(1, [{ mint: "A", symbol: "AAA" }, { mint: "B", symbol: "BBB" }], "t");
+    store.syncHoldingWatches(1, [{ mint: "A", symbol: "AAA" }], "t2");
+    expect(store.watches(1).map((w) => w.mint).sort()).toEqual(["A", "MANUAL"]);
+    store.clearHoldingWatches(1);
+    expect(store.watches(1).map((w) => w.mint)).toEqual(["MANUAL"]);
+  });
+});

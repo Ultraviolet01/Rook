@@ -1,3 +1,4 @@
+import { WSOL_MINT } from "./solana.js";
 import { randomBytes } from "node:crypto";
 import type { MemoResult } from "./agent.js";
 import { type ChatSettings, type Store } from "./store.js";
@@ -158,6 +159,11 @@ export function drainPct(before: number | null, after: number | null): number | 
   return Math.round(((before - after) / before) * 1000) / 10;
 }
 
+/** Holdings watching: the top 10 tokens worth $10+; stablecoins are skipped. */
+export const HOLDING_WATCH_MAX = 10;
+export const HOLDING_WATCH_MIN_USD = 10;
+const STABLES = new Set(["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"]);
+
 export function inQuietHours(s: ChatSettings, nowMs: number): boolean {
   if (!s.quiet) return false;
   const h = new Date(nowMs).getUTCHours();
@@ -261,6 +267,7 @@ Rook only reads your public balances. /unlink removes it.`);
         return this.portfolio(chat);
       case "/unlink":
         store.unlinkWallet(chat);
+        store.clearHoldingWatches(chat);
         return void (await api.send(chat, "Wallet unlinked. Rook no longer reads its balances."));
       default:
         if (SOL_ADDRESS.test(cmd.replace(/^\//, ""))) return this.check(chat, cmd.replace(/^\//, ""), m.message_id);
@@ -348,7 +355,7 @@ Rook only reads your public balances. /unlink removes it.`);
     rows.sort((a, b) => rank(a.last_verdict) - rank(b.last_verdict) || (b.last_checked ?? "").localeCompare(a.last_checked ?? ""));
     const lines = rows.map((w) => {
       const v = w.last_verdict as Verdict | null;
-      return `${esc(w.symbol ?? short(w.mint))} · ${v ? `${VERDICT_ICON[v]} ${v}` : "not researched yet"}`;
+      return `${esc(w.symbol ?? short(w.mint))}${w.via_holdings ? " 👛" : ""} · ${v ? `${VERDICT_ICON[v]} ${v}` : "not researched yet"}`;
     });
     await this.d.api.send(chat, [`<b>Watching ${rows.length}</b>`, ...lines].join("\n"), {
       keyboard: rows.map((w) => [{ text: `Stop watching ${w.symbol ?? short(w.mint)}`, callback_data: `u:${w.mint}` }]),
@@ -373,6 +380,7 @@ Rook only reads your public balances. /unlink removes it.`);
       [{ text: `${mark(s.verdicts.includes("High risk"))} ✕ High risk on new tokens`, callback_data: "s:v3" }],
       [{ text: `${mark(s.highRiskOnHeld)} ✕ High risk on tokens I watch`, callback_data: "s:held" }],
       [{ text: `${mark(s.drainAlerts)} Liquidity drain on watched tokens`, callback_data: "s:drain" }],
+      [{ text: `${mark(s.watchHoldings)} Watch my wallet's holdings (needs /connect)`, callback_data: "s:hold" }],
     ];
   }
 
@@ -436,6 +444,11 @@ Rook only reads your public balances. /unlink removes it.`);
         const s = store.settings(chat);
         if (arg === "held") s.highRiskOnHeld = !s.highRiskOnHeld;
         else if (arg === "drain") s.drainAlerts = !s.drainAlerts;
+        else if (arg === "hold") {
+          s.watchHoldings = !s.watchHoldings;
+          if (!s.watchHoldings) store.clearHoldingWatches(chat);
+          else if (!store.wallet(chat)) await api.send(chat, "Holdings watching is on, but no wallet is linked yet. Send /connect to link one; nothing is read until you do.");
+        }
         else if (/^v[0-3]$/.test(arg)) {
           const v = VERDICTS[Number(arg[1])];
           s.verdicts = s.verdicts.includes(v) ? s.verdicts.filter((x) => x !== v) : [...s.verdicts, v];
@@ -492,9 +505,27 @@ Rook only reads your public balances. /unlink removes it.`);
     return sent;
   }
 
+  /** For chats that opted in, mirror the linked wallet's top holdings (by value) into the watchlist. */
+  async syncHoldings(): Promise<void> {
+    if (!this.d.analyze) return;
+    for (const { chatId, wallet } of this.d.store.holdingWatchChats()) {
+      try {
+        const a = await this.d.analyze(wallet);
+        const held = a.holdings
+          .filter((h) => h.mint !== WSOL_MINT && !STABLES.has(h.mint) && (h.valueUsd ?? 0) >= HOLDING_WATCH_MIN_USD)
+          .slice(0, HOLDING_WATCH_MAX)
+          .map((h) => ({ mint: h.mint, symbol: h.symbol ?? null }));
+        this.d.store.syncHoldingWatches(chatId, held, this.iso());
+      } catch (e) {
+        this.log(`holdings sync for ${chatId} failed: ${(e as Error).message}`);
+      }
+    }
+  }
+
   /** Re-check watched tokens: alert on a liquidity drain of DRAIN_PCT or more since the last check. */
   async checkWatches(): Promise<{ checked: number; alerts: number }> {
     if (!this.d.liquidity) return { checked: 0, alerts: 0 };
+    await this.syncHoldings();
     const rows = this.d.store.watches();
     const current = new Map<string, number | null>();
     let alerts = 0;
