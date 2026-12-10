@@ -2,7 +2,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { investigate } from "./agent.js";
 import { anchorHash, loadKeypair, verifyAnchor } from "./anchor.js";
-import { Bot, toCard, type MemoCard } from "./bot.js";
+import { Bot, COMMANDS, toCard, type MemoCard } from "./bot.js";
 import { CoinGecko } from "./coingecko.js";
 import type { Config } from "./config.js";
 import { fetchCandidates } from "./feeds.js";
@@ -41,6 +41,8 @@ export interface BotRunOptions {
 export async function runBot(cfg: Config, opts: BotRunOptions) {
   const token = process.env.TELEGRAM_BOT_TOKEN ?? "";
   const api = new TelegramClient(token);
+  api.setCommands(COMMANDS.map(([command, , description]) => ({ command, description: description.replace(/&lt;|&gt;/g, "") })))
+    .catch((e) => log(`setMyCommands failed: ${(e as Error).message}`));
   const cg = new CoinGecko(cfg);
   const store = new Store(opts.dbPath ?? process.env.ROOK_DB ?? "data/rook.db");
   const webUrl = process.env.ROOK_WEB_URL || undefined;

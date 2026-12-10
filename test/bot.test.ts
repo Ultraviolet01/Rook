@@ -79,12 +79,14 @@ describe("renderCard", () => {
 });
 
 describe("Bot commands", () => {
-  it("/start registers the chat and sends the hello with buttons, then defaults", async () => {
+  it("/start lists every command first, then the hello with buttons, then defaults", async () => {
     const { api, store, bot } = setup();
     await bot.handle(msg("/start"));
     expect(store.chatIds()).toEqual([CHAT]);
-    expect(api.sent[0].o?.keyboard?.flat().map((b) => b.text)).toEqual(["🔗 Connect wallet", "Skip for now"]);
-    expect(api.sent[1].html).toContain("Max 6 an hour");
+    for (const c of ["/check", "/watch", "/unwatch", "/watchlist", "/portfolio", "/settings", "/quiet", "/connect", "/unlink", "/help"])
+      expect(api.sent[0].html).toContain(c);
+    expect(api.sent[1].o?.keyboard?.flat().map((b) => b.text)).toEqual(["🔗 Connect wallet", "Skip for now"]);
+    expect(api.sent[2].html).toContain("Max 6 an hour");
   });
   it("/check edits one message from researching into the card", async () => {
     const { api, bot } = setup();

@@ -122,15 +122,22 @@ export function defaultsText(s: ChatSettings) {
   ].join("\n");
 }
 
-export const HELP_TEXT = [
-  "<b>Rook commands</b>",
-  "/check &lt;mint address&gt; research a token now",
-  "/watch &lt;mint&gt; · /unwatch &lt;mint&gt; · /watchlist",
-  "/settings alert settings",
-  "/quiet &lt;start&gt; &lt;end&gt; quiet hours in UTC, or /quiet off",
-  "/portfolio your linked wallet: value, 24h change, risk",
-  "/connect link a wallet · /unlink remove it",
-].join("\n");
+/** Every command with what it does. Also registered as Telegram's "/" menu. */
+export const COMMANDS: [string, string, string][] = [
+  ["start", "", "show this list and connect a wallet"],
+  ["check", " &lt;mint address&gt;", "research a token now and get its memo"],
+  ["watch", " &lt;mint&gt;", "watch a token: alerts if its liquidity drains"],
+  ["unwatch", " &lt;mint&gt;", "stop watching a token"],
+  ["watchlist", "", "the tokens you're watching"],
+  ["portfolio", "", "your linked wallet: value, profit, 24h change, risk"],
+  ["settings", "", "choose which verdicts alert you"],
+  ["quiet", " &lt;start&gt; &lt;end&gt;", "quiet hours in UTC, or /quiet off"],
+  ["connect", "", "link a Solana wallet (sign a message, never a transaction)"],
+  ["unlink", "", "remove your linked wallet"],
+  ["help", "", "show this list again"],
+];
+
+export const HELP_TEXT = ["<b>Rook commands</b>", ...COMMANDS.map(([c, a, d]) => `/${c}${a} — ${d}`)].join("\n");
 
 const SOL_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -249,6 +256,7 @@ Rook only reads your public balances. /unlink removes it.`);
         store.addChat(chat, this.iso());
         const url = this.connectUrl(chat);
         const connect = url ? { text: "🔗 Connect wallet", url } : { text: "🔗 Connect wallet", callback_data: "connect" };
+        await api.send(chat, HELP_TEXT);
         await api.send(chat, START_TEXT, { keyboard: [[connect], [{ text: "Skip for now", callback_data: "skip" }]] });
         await api.send(chat, defaultsText(store.settings(chat)));
         return;

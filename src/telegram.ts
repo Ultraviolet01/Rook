@@ -76,6 +76,10 @@ export class TelegramClient implements TelegramApi {
     }
   }
 
+  async setCommands(cmds: { command: string; description: string }[]) {
+    await this.call("setMyCommands", { commands: cmds });
+  }
+
   async answer(callbackId: string, text?: string) {
     await this.call("answerCallbackQuery", { callback_query_id: callbackId, ...(text ? { text } : {}) });
   }
