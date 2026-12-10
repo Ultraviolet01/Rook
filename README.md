@@ -167,7 +167,7 @@ fly deploy
 To record memos on Solana devnet, create the anchor key on the volume once and fund it with devnet SOL (free, from faucet.solana.com):
 
 ```sh
-fly ssh console -C "node --import /app/node_modules/tsx/dist/esm/index.mjs /app/src/cli.ts keygen"
+fly ssh console -C "sh -c 'cd /data && node --import /app/node_modules/tsx/dist/esm/index.mjs /app/src/cli.ts keygen'"
 fly apps restart <your-app-name>
 ```
 
