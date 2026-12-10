@@ -1,10 +1,38 @@
 # Rook
 
-**A Solana token due-diligence agent with a receipt for every number.**
+**A Solana research agent that won't alert you until every number checks out.**
 
-Give Rook a mint address, ticker or name. It pulls market, liquidity, holder and security data from the CoinGecko API, checks the token's authorities directly on Solana, and writes a short risk memo. Every figure in the memo cites the evidence it came from (`[E3]`). A grounding check then compares each figure against that evidence, and the memo's hash can be anchored on Solana so anyone can prove later that it wasn't edited.
+Rook watches CoinGecko for new Solana launches and long-tail tokens gaining traction. It decides on its own which ones deserve a closer look, researches them with Claude, and writes a short memo where every figure cites its source. Code checks each figure against that source before anything is sent. Only memos that pass reach your Telegram, each with a fingerprint anchored on Solana.
 
-Built for the Long Tail hackathon, AI Agents track.
+Built for the CoinGecko API × Superteam **Long Tail** hackathon, AI Agents track.
+
+## For judges: try it in 2 minutes
+
+| | |
+|---|---|
+| **Web app** | https://userook.vercel.app |
+| **Telegram bot** | [@rookins_bot](https://t.me/rookins_bot) |
+| **Code** | this repo, `main` branch |
+
+1. **Telegram.** Send `/start` to [@rookins_bot](https://t.me/rookins_bot) to see the commands. Send `/check <CA>` with any Solana token's contract address (for example `JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN`). Rook replies with its research steps, then a memo card that shows the verdict, the checks that passed, a **Sources** button and a link to the full memo.
+2. **Web app.** Open https://userook.vercel.app and tap **Start watching**. Connect Phantom, Solflare or Backpack; you only sign a message, never a transaction. Rook asks before it reads your wallet, then shows:
+   - **Portfolio**: your holdings with value, 24h change and **unrealized profit**. Rook works out cost basis from your own on-chain buys.
+   - **Token page**: tap a holding for its chart, your position and Rook's research. If the token has no memo yet, press **Research this token**.
+   - **Alerts**: approved memos for the verdicts you chose.
+   - **Activity**: what the scout saw, what it dropped and why, and what it researched.
+   - **Settings**: verdict filters, opt-in holdings watching and Connect Telegram.
+3. **Proof.** Open any memo's **/proof** page. It recomputes the memo's SHA-256 and checks it against the Solana devnet transaction that recorded it.
+
+The deployed agent runs on Claude Haiku 5.5. The scout checks CoinGecko every 2 minutes and researches at most 6 tokens an hour, so alerts are deliberately rare. The **Activity** tab shows that it is working between alerts.
+
+## What makes it different
+
+- **No invented numbers.** Every tool result goes into an evidence ledger, and the memo must cite it (`[E3]`). A grounding check parses each figure and compares it with the cited evidence. If anything fails, the agent gets one repair pass; if it still fails, the memo is held back and never broadcast.
+- **The agent picks its own work.** Fixed triage rules, with no AI involved, drop thin, wash-traded and stale tokens before any model call. That keeps cost per memo low and the alerts meaningful.
+- **Verdicts are gated by code, not vibes.** A live mint or freeze authority, a risky Token-2022 extension or a check that could not run all block the two positive verdicts, whatever the model says.
+- **Two sources for the facts that matter.** Mint and freeze authority come from CoinGecko *and* are read directly from Solana, and the memo says whether the two agree.
+- **On-chain receipts.** Approved memos are hashed and written to Solana devnet through the Memo program, so anyone can prove a call wasn't edited after the price moved.
+- **Read-only and opt-in.** Rook never asks for a transaction or holds funds. Wallet scanning and holdings alerts only happen after the user says yes.
 
 ```
 $ npm start -- JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN
@@ -15,7 +43,7 @@ Investigating JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN ...
   ...
 ```
 
-## Why
+## How the grounding works
 
 Agents that talk about tokens make numbers up. Rook is built so that it can't do that quietly:
 
@@ -49,6 +77,9 @@ The API key is sent as a header, so it never appears in the cited source URLs or
 
 ## How Solana is used
 
+- **Wallet sign-in.** Sign In With Solana: the user signs a plain-text message and the server checks the Ed25519 signature. No transaction is ever requested.
+- **Balances and profit.** Holdings come from `getBalance` and `getTokenAccountsByOwner`. Cost basis comes from the wallet's own swaps (`getSignaturesForAddress` and `getTransaction`, from pre- and post-token balances). SOL, WSOL and USDC/USDT payments are valued at the time of the trade, and token-for-token swaps at the pool's hourly candle from CoinGecko. Profit is unrealized, average-cost.
+- **RPC failover.** `SOLANA_RPC_URL` takes several endpoints. Rook moves past one that is rate-limited or down, and memos cite the provider's address, never its key.
 - **Independent on-chain checks.** `solana_mint_account` reads the mint account over Solana JSON-RPC (`getAccountInfo`) for mint authority, freeze authority, supply, decimals, token program and Token-2022 extensions. The agent compares these with CoinGecko's security fields and says whether they agree. `solana_largest_accounts` (`getTokenLargestAccounts`) is the fallback for holder concentration.
 - **Memo receipts.** With `--anchor`, the memo's hash is signed and written to Solana via the Memo program (devnet by default). `rook verify` checks it against the chain.
 
@@ -86,7 +117,7 @@ Rook can also watch CoinGecko for new Solana launches and older tokens gaining t
 ```bash
 npm start -- scout --once              # one cycle: fetch, triage, print decisions
 npm start -- scout --once --research   # ...and research the selected tokens
-npm start -- scout --research          # keep running, one cycle every 60s
+npm start -- scout --research          # keep running, one cycle every 60s (inside `rook bot`, every 2 minutes)
 ```
 
 Each cycle:
@@ -105,7 +136,7 @@ npm start -- bot               # bot + scout: approved memos are sent to subscri
 npm start -- bot --no-scout    # bot only: /check, /watch, /settings
 ```
 
-Commands: `/start`, `/check <mint>`, `/watch <mint>`, `/unwatch <mint>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/connect`, `/portfolio`, `/unlink`, `/help`.
+`/start` lists every command with what it does, and the same list fills Telegram's `/` menu. Commands: `/check <CA>`, `/watch <CA>`, `/unwatch <CA>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/connect`, `/portfolio`, `/unlink`, `/help`.
 
 - **Only gated memos are sent.** A memo the gate rejects is never broadcast; `/check` shows "memo held back" with the reasons instead.
 - **Checks count.** Every card shows e.g. "4 of 5 checks passed · 1 warning": mint authority revoked, freeze authority revoked, no live Token-2022 transfer-fee authority (someone who can change the fee on every transfer), liquidity of at least $15k (summed pool reserves), and top 10 wallets holding at most 25%. A live mint, freeze or transfer-fee authority blocks "Strong early signals" and "Worth watching". A check that could not run is **unknown, never safe**, and blocks "Strong early signals" and "Worth watching".
@@ -173,6 +204,8 @@ fly ssh console -C "sh -c 'cd /data && node --import /app/node_modules/tsx/dist/
 fly apps restart <your-app-name>
 ```
 
+The live demo puts a Vercel project in front of Fly (`vercel.json` with one rewrite to the Fly app) so the site has a cleaner address; `ROOK_WEB_URL` is set to that address because the wallet sign-in message names it.
+
 Logs: `fly logs`. The machine never sleeps (`auto_stop_machines = "off"`), because the scout and bot run in the background.
 
 ## Tests
@@ -208,6 +241,13 @@ src/wallet.ts      wallet analytics (value, 24h change, concentration, risk expo
 src/overview.ts    overview data for /api/overview
 src/siws.ts        Sign in with Solana message and Ed25519 signature check
 src/markdown.ts    safe Markdown rendering for memo pages
+src/scout.ts       watch → triage → research cycle
+src/triage.ts      rule-based triage (no AI)
+src/feeds.ts       CoinGecko new, trending and rising pool feeds
+src/pnl.ts         cost basis and unrealized profit from on-chain buys
+src/market.ts      token page market data and charts
+src/app-ui.ts      web app screens: portfolio, token, alerts, activity, settings
+src/store.ts       SQLite: chats, sightings, decisions, runs, watchlist, sessions
 src/cli.ts         command line
 ```
 
