@@ -335,7 +335,8 @@ export const TOOLS = [
         source: `${r.url} + ${d.rpc.url} getSignaturesForAddress(${dev})`,
         data: {
           ...base, developer_sol_balance: sol,
-          developer_tx_count: sigs.length >= limit ? `${limit}+` : sigs.length,
+          developer_tx_count: sigs.length,
+          developer_tx_count_is_capped: sigs.length >= limit, // true: the wallet has at least this many transactions
           developer_oldest_tx_seen: oldest ? new Date(oldest * 1000).toISOString() : null,
           developer_wallet_age_days_at_least: oldest ? round((Date.now() / 1000 - oldest) / 86400, 1) : null,
         },
