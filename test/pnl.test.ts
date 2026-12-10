@@ -41,7 +41,7 @@ describe("portfolio screen", () => {
       wallet: { address: "Wa11et1111111111111111111111111111111111111", error: null, analytics: {
         totalUsd: 1000, change24hPct: 3.1, tokenCount: 2, unpricedCount: 0,
         pnl: { pnlUsd: 200, pnlPct: 50, costUsd: 400, coveredPct: 60 },
-        holdings: [{ mint: "A", symbol: "BONKR", amount: 1.2e6, valueUsd: 600, verdict: "Strong early signals", cost: { status: "complete", costUsd: 400, pnlUsd: 200, pnlPct: 50 } }],
+        holdings: [{ mint: "W", symbol: "WIF", amount: 120, valueUsd: 400, verdict: null }, { mint: "A", symbol: "BONKR", amount: 1.2e6, valueUsd: 600, verdict: "Strong early signals", cost: { status: "complete", costUsd: 400, pnlUsd: 200, pnlPct: 50 } }],
       } },
       memos: [{ mint: "A", symbol: "BONKR", memoId: "m1", approved: true, verdict: "Strong early signals", status: "done", startedAt: "2026-12-10T00:00:00Z" }], alerts: [], watchlist: [],
       scout: { last24h: { tokensSeen: 1, passedTriage: 1, researched: 1, approved: 1, heldBack: 0 }, lastHour: { tokensSeen: 1284, researchedAll: 41, approved: 3 } },
@@ -55,9 +55,11 @@ describe("portfolio screen", () => {
       ],
       settings: { verdicts: ["Strong early signals"], watchHoldings: false, highRiskOnHeld: true, walletScan: "allowed" },
       telegram: { connected: false },
+      holdingMemos: { A: { memoId: "m1", verdict: "Strong early signals", approved: true, at: "2026-12-10T14:02:00Z" } },
+      canResearch: true,
     };
     const html = appPage("ready", o);
-    for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert", "Raydium", "+18.4%", "12 sources", "Open memo", "Deep liquidity", "Liquidity dropped", "1,284 Seen", "41 Researched", "3 Alerted", "Dropped", "Liquidity &lt; $20K", "<svg class=\"spark\""]) expect(html).toContain(t);
+    for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert", 'data-research="W"', "Research this ›", "Raydium", "+18.4%", "12 sources", "Open memo", "Deep liquidity", "Liquidity dropped", "1,284 Seen", "41 Researched", "3 Alerted", "Dropped", "Liquidity &lt; $20K", "<svg class=\"spark\""]) expect(html).toContain(t);
   });
 });
 

@@ -71,6 +71,10 @@ background:conic-gradient(from 0deg,#b9a6ff,#7aa2ff,#4ade80,#f5b544,#b9a6ff);ani
 .tabs a svg{width:22px;height:22px}.tabs a.on{color:var(--text);font-weight:600}.tabs a.on svg{color:var(--violet)}.tabs a.on span.pill{background:color-mix(in srgb,var(--violet) 18%,transparent)}
 .tabs span.pill{padding:4px 18px;border-radius:14px;display:grid}
 [data-tab][hidden]{display:none}
+.rbtn{background:none;border:0;padding:0;cursor:pointer}.rbtn:disabled{cursor:default}
+.rprog{grid-column:2/4;margin-top:12px;padding:12px 14px;border-radius:14px;background:color-mix(in srgb,var(--violet) 9%,transparent);border:1px solid color-mix(in srgb,var(--violet) 28%,transparent)}
+.rprog .shimmer{font-size:15px}.rprog ol{list-style:none;margin:8px 0 0;font:12.5px "JetBrains Mono",monospace;color:var(--muted)}
+.rprog li::before{content:"✓ ";color:var(--green)}.rprog li:last-child::before{content:"● ";color:var(--violet)}.rprog .err{margin:0}
 /* Portfolio: the header and total stay put; the holdings scroll under them. */
 body>.wrap:first-of-type{position:sticky;top:0;z-index:12;background:rgba(10,10,12,.94);box-shadow:0 0 0 100vmax rgba(10,10,12,.94);clip-path:inset(0 -100vmax);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .pin{position:sticky;top:84px;z-index:11;background:var(--bg);box-shadow:0 0 0 100vmax var(--bg);clip-path:inset(-100px -100vmax 0 -100vmax);margin:0 -24px;padding:0 24px 2px}
@@ -99,7 +103,7 @@ body>.wrap:first-of-type{position:sticky;top:0;z-index:12;background:rgba(10,10,
 .tabs a{position:relative}.badge{position:absolute;top:2px;margin-left:22px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font:700 11px/18px Inter,sans-serif;text-align:center}
 @media (min-width:900px){.tabs{top:14px;bottom:auto;left:50%;right:auto;transform:translateX(-50%);border:1px solid rgba(255,255,255,.08);border-radius:22px;padding:6px;background:rgba(22,22,25,.9)}
 .tabs a{flex-direction:row;padding:8px 16px;max-width:none;gap:8px}.tabs a svg{width:18px;height:18px}.tabs span.pill{padding:0;background:none!important}.tabs a.on{background:color-mix(in srgb,var(--violet) 16%,transparent)}
-.ov{padding-bottom:60px;padding-top:56px;max-width:1040px}.alerts,.acts{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}.alerts>.empty,.acts>.empty{grid-column:1/-1}.badge{top:-4px;margin-left:12px}.hold-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}}`;
+.ov{padding-bottom:60px;padding-top:56px;max-width:1040px}.alerts,.acts{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}.alerts>.empty,.acts>.empty{grid-column:1/-1}.badge{top:-4px;margin-left:12px}.hold-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}}`;
 
 const ICONS: Record<string, string> = {
   alerts: `<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>`,
@@ -137,8 +141,7 @@ function portfolioTab(o: Overview) {
     return head + `<div class="card lift total"><p class="m">You skipped the holdings scan, so Rook hasn't read this wallet. Turn it on to see what you hold and how it's doing.</p><button class="btn primary" style="margin-top:16px" data-open-consent type="button">Scan my wallet</button></div>`;
   if (o.wallet.error) return head + `<div class="card tint t-red empty">${esc(o.wallet.error)}</div>`;
   if (!a) return head + `<div class="card empty">No holdings data yet.</div>`;
-  const memoFor = new Map<string, string>();
-  for (const m of o.memos) if (m.memoId && m.approved !== false && !memoFor.has(m.mint)) memoFor.set(m.mint, m.memoId);
+  const memoFor = new Map<string, string>(Object.entries(o.holdingMemos ?? {}).map(([k, v]) => [k, v.memoId]));
   const p = a.pnl;
   const ch = a.change24hPct;
   const total = `<div class="card lift total"><div class="top"><span>TOTAL VALUE</span>${ch !== null ? `<span class="${ch >= 0 ? "up" : "dn"}">${ch >= 0 ? "+" : "−"}${Math.abs(ch)}% 24h</span>` : ""}</div>
@@ -152,11 +155,16 @@ function portfolioTab(o: Overview) {
     const gain = c?.status === "complete" && c.pnlUsd !== null ? `<div class="gain ${c.pnlUsd >= 0 ? "up" : "dn"}">${signed(c.pnlUsd)}${pct(c.pnlPct)}</div>` : `<div class="gain m">${h.mint.startsWith("So1111") ? "" : c?.status === "partial" ? "history incomplete" : "cost unknown"}</div>`;
     const paid = c?.status === "complete" && c.costUsd !== null ? `<span class="paid">Paid ${money(c.costUsd)}</span>` : "<span></span>";
     const memo = memoFor.get(h.mint);
-    const link = memo ? `<a class="lnk" href="/memo/${encodeURIComponent(memo)}">Memo ›</a>` : h.mint.startsWith("So1111") ? "" : `<span class="lnk off">Not researched yet</span>`;
-    const chip = h.verdict ? `<span class="vchip ${tone}"><i>${RANK[h.verdict]}</i>${esc(h.verdict)}</span>` : paid;
+    const isSol = h.mint.startsWith("So1111");
+    const link = memo
+      ? `<a class="lnk" href="/memo/${encodeURIComponent(memo)}">Memo ›</a>`
+      : isSol ? "" : o.canResearch ? `<button type="button" class="lnk rbtn" data-research="${esc(h.mint)}" data-sym="${esc(sym)}">Research this ›</button>` : `<span class="lnk off">Not researched yet</span>`;
+    const held = o.holdingMemos?.[h.mint];
+    const heldChip = !h.verdict && held && !held.approved ? `<span class="vchip t-grey"><i>–</i>Held back</span>` : "";
+    const chip = h.verdict ? `<span class="vchip ${tone}"><i>${RANK[h.verdict]}</i>${esc(h.verdict)}</span>` : heldChip || paid;
     return `<div class="card hold ${tone ? `tint ${tone}` : ""}"><div class="ic ${ICON_TONE[i % ICON_TONE.length]}">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>
 <div><div class="sym">${esc(sym)}</div><div class="amt">${compact(h.amount)}</div></div><div><div class="val">${h.valueUsd === null ? "–" : money(h.valueUsd)}</div>${gain}</div>
-<div class="foot">${chip}${h.verdict ? paid : ""}${link}</div></div>`;
+<div class="foot">${chip}${h.verdict || heldChip ? paid : ""}${link}</div><div class="rprog" hidden></div></div>`;
   });
   return `<div class="pin">${head}${total}<div class="sec">Holdings</div></div><div class="hold-grid">${rows.join("") || `<div class="card empty">Nothing priced in this wallet.</div>`}</div>
 <p class="note">${a.tokenCount} tokens · ${a.unpricedCount} without a price · balances from Solana, prices by CoinGecko</p>`;
@@ -333,6 +341,19 @@ document.addEventListener('click',(e)=>{const c=e.target.closest&&e.target.close
   if(!seen)mark();addEventListener('hashchange',()=>{if(location.hash==='#alerts')mark();});if(location.hash==='#alerts')setTimeout(mark,1500);})();
 // Activity is live: refresh it every minute while it's open.
 setInterval(()=>{if(location.hash==='#activity'&&!document.hidden&&!document.body.classList.contains('blurred'))location.reload();},60000);
+// Research a holding: start (or join) a job, show its steps, then reload to show the memo.
+async function research(btn){
+  const card=btn.closest('.hold');const box=card.querySelector('.rprog');const mint=btn.dataset.research;
+  btn.disabled=true;btn.textContent='Researching…';box.hidden=false;box.innerHTML='<div class="shimmer">Rook is researching '+btn.dataset.sym.replace(/[<>&]/g,'')+'… about 1–3 minutes</div><ol></ol>';
+  const show=(j)=>{const ol=box.querySelector('ol');if(ol)ol.innerHTML=(j.steps||[]).slice(-4).map((s)=>'<li>'+s.replace(/[<>&]/g,'')+'</li>').join('');};
+  const fail=(m)=>{box.innerHTML='<p class="err">'+m.replace(/[<>&]/g,'')+'</p>';btn.disabled=false;btn.textContent='Try again ›';};
+  let j;try{j=await post('/api/research',{mint});}catch(e){return fail(e.message);}
+  const finish=(j)=>{if(j.status==='done'){box.querySelector('.shimmer')&&(box.querySelector('.shimmer').textContent='Done: '+(j.approved?(j.verdict||'memo ready'):'held back by Rook’s checks'));setTimeout(()=>{location.hash='portfolio';location.reload();},900);return true;}
+    if(j.status==='failed'){fail(j.error||'Research failed.');return true;}show(j);return false;};
+  if(finish(j))return;
+  const t=setInterval(async()=>{const r=await fetch('/api/research/'+mint,{cache:'no-store'}).then((r)=>r.json()).catch(()=>null);if(r&&finish(r))clearInterval(t);},2500);
+}
+document.addEventListener('click',(e)=>{const b=e.target.closest&&e.target.closest('[data-research]');if(b&&!b.disabled)research(b);});
 let tries=0;(function wait(){if(providers().length||++tries>15)return initConnect();setTimeout(wait,100);})();
 `;
 

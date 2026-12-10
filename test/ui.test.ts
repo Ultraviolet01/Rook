@@ -35,3 +35,11 @@ describe("web UI", () => {
     expect(html).toContain('href="/overview"');
   });
 });
+
+import { appPage as appPageForJs } from "../src/app-ui.js";
+describe("app page script", () => {
+  it("is valid JavaScript", () => {
+    const js = appPageForJs("connect", null).match(/<script>([\s\S]*)<\/script>/)![1];
+    expect(() => new Function(js)).not.toThrow();
+  });
+});

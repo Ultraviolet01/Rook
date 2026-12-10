@@ -51,11 +51,13 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
   const anchorOn = process.env.ROOK_ANCHOR !== "off" && existsSync(cfg.anchorKeypairPath);
   const payer = anchorOn ? await loadKeypair(cfg.anchorKeypairPath) : null;
 
-  const research = async (prompt: string, mint: string, onStep?: (s: string) => void, record = true): Promise<MemoCard> => {
+  const research = async (prompt: string, mint: string, onStep?: (s: string) => void, record = true, trigger = "check"): Promise<MemoCard> => {
     // Scout runs are recorded by runCycle; /check runs are recorded here.
-    const runId = record ? store.startRun(mint, "check", new Date().toISOString()) : null;
+    const runId = record ? store.startRun(mint, trigger, new Date().toISOString()) : null;
     const seen = new Set<string>();
-    const r = await investigate(prompt, cfg, {
+    let r: Awaited<ReturnType<typeof investigate>>;
+    try {
+      r = await investigate(prompt, cfg, {
       onEvent: (e) => {
         if (e.type === "tool" && e.ok && STEP[e.name] && !seen.has(e.name)) {
           seen.add(e.name);
@@ -64,6 +66,10 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         if (e.type === "repair") onStep?.("Checking every figure against its source");
       },
     });
+    } catch (e) {
+      if (runId !== null) store.finishRun(runId, new Date().toISOString(), { status: "failed", error: (e as Error).message });
+      throw e;
+    }
     const { dir, report, evidence } = saveMemo(mint, r);
     const card = toCard(mint, r, basename(dir));
     if (payer && card.approved) {
@@ -155,6 +161,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
       onWalletLinked: (chat, address) => bot.walletLinked(chat, address),
       verifyAnchor,
       analyze: (owner) => analyze(owner),
+      research: (mint, onStep, trigger) => research(mint, mint, onStep, true, trigger),
     }).listen(port, () => log(`web app on :${port} (public URL ${webUrl})`));
   } else {
     log("ROOK_WEB_URL is empty: wallet connect and memo pages are off");

@@ -199,3 +199,49 @@ describe("web app onboarding (no Telegram)", () => {
     expect((await (await get("/api/overview")).json() as any).settings.walletScan).toBe("skipped");
   });
 });
+
+describe("research from the app", () => {
+  it("starts one job per token, reports steps, reuses fresh memos and limits each account", async () => {
+    const store = new Store(":memory:");
+    let calls = 0;
+    let release!: () => void;
+    const server = createWeb({
+      store, origin: "https://rook.test",
+      research: async (mint, onStep, trigger) => {
+        calls++;
+        const id = store.startRun(mint, trigger, new Date().toISOString());
+        onStep("Reading the token from CoinGecko");
+        await new Promise<void>((r) => (release = r));
+        store.finishRun(id, new Date().toISOString(), { status: "done", verdict: "Worth watching", approved: true, memoDir: `/m/${mint}-1` });
+        return { memoId: `${mint}-1`, verdict: "Worth watching", approved: true };
+      },
+    });
+    await new Promise<void>((r) => server.listen(0, r));
+    servers.push(server);
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const w = wallet();
+    const a = await (await fetch(base + "/api/web/sign-in", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: w.address }) })).json() as any;
+    const v = await fetch(base + "/api/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nonce: a.nonce, signature: w.sign(a.message).toString("base64") }) });
+    const cookie = v.headers.get("set-cookie")!.split(";")[0];
+    const post = (b: unknown) => fetch(base + "/api/research", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(b) });
+    const M = (n: number) => `${"So1".padEnd(40, "1")}${n}AAA`.slice(0, 43);
+
+    expect((await fetch(base + "/api/research", { method: "POST", body: "{}" })).status).toBe(401);
+    expect((await post({ mint: "nope" })).status).toBe(400);
+    const r1 = await post({ mint: M(1) });
+    expect(r1.status).toBe(202);
+    expect((await (await post({ mint: M(1) })).json() as any).status).toBe("running"); // joins, doesn't start another
+    expect(calls).toBe(1);
+    const progress = await (await fetch(base + `/api/research/${M(1)}`, { headers: { cookie } })).json() as any;
+    expect(progress.steps).toContain("Reading the token from CoinGecko");
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    const done = await (await fetch(base + `/api/research/${M(1)}`, { headers: { cookie } })).json() as any;
+    expect(done).toMatchObject({ status: "done", memoId: `${M(1)}-1`, verdict: "Worth watching" });
+
+    // Two more allowed this hour, then refused.
+    for (const n of [2, 3]) { const p = post({ mint: M(n) }); await new Promise((r) => setTimeout(r, 10)); release(); await p; await new Promise((r) => setTimeout(r, 10)); }
+    expect((await post({ mint: M(4) })).status).toBe(429);
+    expect(calls).toBe(3);
+  });
+});

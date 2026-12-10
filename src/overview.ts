@@ -15,6 +15,10 @@ export interface Overview {
   scout: { last24h: ReturnType<Store["scoutStats"]>; lastHour: ReturnType<Store["scoutStats"]> };
   /** Alerts screen: approved memos with a verdict this account alerts on (last 7 days), plus its liquidity-drain alerts. */
   feed: { mint: string; symbol: string | null; at: string; kind: "memo" | "drain"; memoId: string | null; memo: MemoSummary | null }[];
+  /** Latest memo for each holding Rook has researched, by mint. */
+  holdingMemos: Record<string, { memoId: string; verdict: string | null; approved: boolean; at: string }>;
+  /** Whether this server can research a token on request. */
+  canResearch: boolean;
   /** Agent activity screen, last 24 hours. */
   activity: ActivityRow[];
   settings: ChatSettings;
@@ -28,6 +32,7 @@ export interface OverviewDeps {
   analyze?: (owner: string) => Promise<WalletAnalytics>;
   /** Reads a memo's summary by id, for the alert cards. */
   memoSummary?: (memoId: string) => MemoSummary | null;
+  canResearch?: boolean;
   now?: () => number;
 }
 
@@ -61,6 +66,8 @@ export async function buildOverview(chatId: number, d: OverviewDeps): Promise<Ov
     })),
     scout: { last24h: d.store.scoutStats(new Date(now - 86_400_000).toISOString()), lastHour: d.store.scoutStats(new Date(now - 3_600_000).toISOString()) },
     feed: alertFeed(chatId, d, now),
+    holdingMemos: Object.fromEntries(d.store.latestMemos((analytics?.holdings ?? []).map((h) => h.mint))),
+    canResearch: Boolean(d.canResearch),
     activity: d.store.activity(new Date(now - 86_400_000).toISOString(), 40),
     settings: d.store.settings(chatId),
     telegram: { connected: d.store.isTelegramChat(chatId) },

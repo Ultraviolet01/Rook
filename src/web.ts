@@ -28,8 +28,15 @@ export interface WebDeps {
   verifyAnchor?: (signature: string, hash: string, rpc: string) => Promise<boolean>;
   /** Wallet analytics for the overview (cache it: it prices the whole wallet). */
   analyze?: (owner: string) => Promise<WalletAnalytics>;
+  /** Research a token now (the same pipeline as /check): records the run and returns the memo card. */
+  research?: (mint: string, onStep: (step: string) => void, trigger: string) => Promise<{ memoId?: string; verdict: string | null; approved: boolean }>;
   now?: () => number;
 }
+
+/** Research the web app asked for: one job per token, shared by everyone who asks. */
+interface ResearchJob { status: "running" | "done" | "failed"; steps: string[]; memoId?: string; verdict?: string | null; approved?: boolean; error?: string; at: number }
+const RESEARCH_PER_HOUR = 3;
+const RESEARCH_FRESH_HOURS = 6;
 
 const SESSION_COOKIE = "rook_session";
 /** sign_ins.token value for a web sign-in (no Telegram link token). */
@@ -171,6 +178,7 @@ export function createWeb(d: WebDeps): Server {
   const memoDir = (id: string) => (MEMO_ID.test(id) && existsSync(join(memoRoot, id, "memo.md")) ? join(memoRoot, id) : null);
   // Memo summaries for alert cards. Memos never change once written, so they're cached by id.
   const summaries = new Map<string, MemoSummary | null>();
+  const jobs = new Map<string, ResearchJob>();
   const summaryOf = (id: string): MemoSummary | null => {
     if (summaries.has(id)) return summaries.get(id)!;
     const dir = memoDir(id);
@@ -208,7 +216,7 @@ export function createWeb(d: WebDeps): Server {
     if (req.method === "GET" && path === "/api/overview") {
       const chat = sessionChat();
       if (chat === null) return json(res, 401, { error: "Sign in with your wallet from Telegram (/connect) to see your overview." });
-      return json(res, 200, await buildOverview(chat, { store: d.store, analyze: d.analyze, memoSummary: summaryOf, now }));
+      return json(res, 200, await buildOverview(chat, { store: d.store, analyze: d.analyze, memoSummary: summaryOf, canResearch: Boolean(d.research), now }));
     }
 
     if (req.method === "POST" && path === "/api/logout") {
@@ -220,7 +228,7 @@ export function createWeb(d: WebDeps): Server {
     if (req.method === "GET" && path === "/overview") {
       const chat = sessionChat();
       if (chat === null) return send(res, 200, appPage("connect", null));
-      const overview = await buildOverview(chat, { store: d.store, analyze: d.analyze, memoSummary: summaryOf, now });
+      const overview = await buildOverview(chat, { store: d.store, analyze: d.analyze, memoSummary: summaryOf, canResearch: Boolean(d.research), now });
       return send(res, 200, appPage(overview.settings.walletScan === "pending" ? "consent" : "ready", overview));
     }
 
@@ -281,6 +289,39 @@ export function createWeb(d: WebDeps): Server {
       d.store.setSettings(chat, s);
       if (!s.watchHoldings) d.store.clearHoldingWatches(chat);
       return json(res, 200, { ok: true, settings: s });
+    }
+
+    // Research a token from the app. Costs real money per memo, so: signed in, rate-limited per account,
+    // a fresh memo (under 6h old) is reused, and two people asking about one token share one job.
+    const researchMatch = path.match(/^\/api\/research(?:\/([1-9A-HJ-NP-Za-km-z]{32,44}))?$/);
+    if (researchMatch) {
+      const chat = sessionChat();
+      if (chat === null) return json(res, 401, { error: "Sign in first." });
+      if (req.method === "GET" && researchMatch[1]) {
+        const job = jobs.get(researchMatch[1]);
+        return job ? json(res, 200, job) : json(res, 404, { error: "No research running for this token." });
+      }
+      if (req.method === "POST" && !researchMatch[1]) {
+        if (!d.research) return json(res, 503, { error: "Research isn't available on this server." });
+        const b = await readJson(req);
+        const mint = String(b.mint ?? "");
+        if (!isSolanaAddress(mint)) return json(res, 400, { error: "That isn't a Solana token address." });
+        const running = jobs.get(mint);
+        if (running && (running.status === "running" || now() - running.at < 10 * 60_000)) return json(res, 200, { mint, ...running });
+        const recent = d.store.latestMemos([mint]).get(mint);
+        if (recent && now() - Date.parse(recent.at) < RESEARCH_FRESH_HOURS * 3_600_000)
+          return json(res, 200, { mint, status: "done", steps: [], memoId: recent.memoId, verdict: recent.verdict, approved: recent.approved, reused: true });
+        const trigger = `web:${chat}`;
+        if (d.store.webResearchCount(new Date(now() - 3_600_000).toISOString(), trigger) >= RESEARCH_PER_HOUR)
+          return json(res, 429, { error: `You can ask Rook for ${RESEARCH_PER_HOUR} memos an hour. Try again a little later.` });
+        const job: ResearchJob = { status: "running", steps: ["Starting research"], at: now() };
+        jobs.set(mint, job);
+        d.research(mint, (step) => job.steps.push(step), trigger)
+          .then((c) => Object.assign(job, { status: "done", memoId: c.memoId, verdict: c.verdict, approved: c.approved, at: now() }))
+          .catch((e) => Object.assign(job, { status: "failed", error: `Research didn't finish: ${(e as Error).message}`.slice(0, 200), at: now() }));
+        return json(res, 202, { mint, ...job });
+      }
+      return json(res, 405, { error: "Method not allowed." });
     }
 
     if (req.method === "POST" && path === "/api/sign-in") {

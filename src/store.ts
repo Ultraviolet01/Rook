@@ -408,6 +408,22 @@ export class Store {
       .all(limit) as never;
   }
 
+  /** Latest finished memo per mint (approved or held back), for linking holdings to their memo. */
+  latestMemos(mints: string[]): Map<string, { memoId: string; verdict: string | null; approved: boolean; at: string }> {
+    const q = this.db.prepare("SELECT memo_dir, verdict, approved, started_at FROM research_runs WHERE mint = ? AND status = 'done' AND memo_dir IS NOT NULL ORDER BY started_at DESC LIMIT 1");
+    const out = new Map<string, { memoId: string; verdict: string | null; approved: boolean; at: string }>();
+    for (const m of mints) {
+      const r = q.get(m) as { memo_dir: string; verdict: string | null; approved: number | null; started_at: string } | undefined;
+      if (r) out.set(m, { memoId: r.memo_dir.split(/[\\/]/).pop()!, verdict: r.verdict, approved: r.approved === 1, at: r.started_at });
+    }
+    return out;
+  }
+
+  /** Research runs this account started from the web app in the last hour (rate limit). */
+  webResearchCount(sinceIso: string, trigger: string): number {
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM research_runs WHERE trigger = ? AND started_at >= ?").get(trigger, sinceIso) as { n: number }).n);
+  }
+
   /** Approved memos since a time, newest first: the gated memos the Alerts screen shows. */
   approvedRuns(sinceIso: string, limit = 30): { mint: string; symbol: string | null; started_at: string; verdict: string | null; memo_dir: string | null }[] {
     return this.db
