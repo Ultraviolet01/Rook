@@ -108,7 +108,7 @@ export function renderHeldBack(c: MemoCard): string {
 }
 
 export const START_TEXT = [
-  "I'm <b>Rook</b>. I research new Solana tokens and message you only when every number checks out against its source.",
+  "I'm <b>Rook</b>. I research new Solana launches and older tokens that start gaining traction, and message you only when every number checks out against its source.",
   "",
   "Connect a wallet so I can flag tokens you hold. I'll only ask you to sign a message, never a transaction.",
 ].join("\n");
@@ -299,7 +299,7 @@ Rook only reads your public balances. /unlink removes it.`);
   private async sendToSite(chat: number) {
     const url = this.siteUrl();
     const text = [
-      "I'm <b>Rook</b>. I research new Solana tokens and message you only when every number checks out against its source.",
+      "I'm <b>Rook</b>. I research new Solana launches and older tokens that start gaining traction, and message you only when every number checks out against its source.",
       "",
       "Rook starts on the website:",
       "1. Connect your Solana wallet (you only sign a message, never a transaction).",
