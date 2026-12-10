@@ -91,6 +91,36 @@ export function gauge(index: number | null, width = 300) {
   return `<svg width="${width}" height="${Math.round(width * 0.57)}" viewBox="0 0 300 170" role="img" aria-hidden="true"><defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter></defs><g fill="none" stroke-width="13" stroke-linecap="round">${arcs}</g>${needle}</svg>`;
 }
 
+/**
+ * Landing-page gauge: no card, no text. The needle steps red → amber → blue → green and the
+ * segment it points at lights up, on an 8s loop. CSS only; it holds on green if the user prefers reduced motion.
+ */
+export function animatedGauge() {
+  // Needle is drawn pointing left (180°); clockwise rotation moves it to each segment's middle.
+  const rot = [22.5, 67.5, 112.5, 157.5];
+  const lit = ARCS.map((d, i) => `<path class="lit lit${i}" d="${d}" stroke="${ARC_COLOURS[i]}"/>`).join("");
+  const glow = ARCS.map((d, i) => `<path class="lit lit${i}" d="${d}" stroke="${ARC_COLOURS[i]}" filter="url(#hg)"/>`).join("");
+  const base = ARCS.map((d, i) => `<path d="${d}" stroke="${ARC_DIM[i]}"/>`).join("");
+  const keys = `0%,19%{transform:rotate(${rot[0]}deg)}25%,44%{transform:rotate(${rot[1]}deg)}50%,69%{transform:rotate(${rot[2]}deg)}75%,94%{transform:rotate(${rot[3]}deg)}100%{transform:rotate(${rot[0]}deg)}`;
+  const litKeys = [0, 1, 2, 3].map((i) => {
+    const s = i * 25, e = s + 22;
+    const on = `${s + 3}%,${e}%{opacity:1}`;
+    return `@keyframes lit${i}{0%,100%{opacity:0}${i === 0 ? "" : `${s}%{opacity:0}`}${on}${e + 3}%{opacity:0}}.lit${i}{animation:lit${i} 8s infinite}`;
+  }).join("");
+  return `<style>
+.hero-gauge{display:flex;justify-content:center;align-items:center}
+.hero-gauge svg{width:100%;max-width:520px;height:auto;overflow:visible}
+.hero-gauge .needle{transform-box:view-box;transform-origin:150px 150px;animation:needle 8s cubic-bezier(.65,0,.35,1) infinite}
+.hero-gauge .lit{opacity:0}
+@keyframes needle{${keys}}${litKeys}
+@media (prefers-reduced-motion:reduce){.hero-gauge .needle{animation:none;transform:rotate(${rot[3]}deg)}.hero-gauge .lit{animation:none}.hero-gauge .lit3{opacity:1}}
+</style><svg viewBox="0 0 300 170" role="img" aria-label="Rook's verdict gauge: High risk, Interesting but wait, Worth watching, Strong early signals">
+<defs><filter id="hg" x="-100%" y="-100%" width="300%" height="300%" filterUnits="objectBoundingBox"><feGaussianBlur stdDeviation="7"/></filter></defs>
+<g fill="none" stroke-width="13" stroke-linecap="round">${base}${glow}${lit}</g>
+<g class="needle"><line x1="150" y1="150" x2="62" y2="150" stroke="#fff" stroke-width="4" stroke-linecap="round"/></g>
+<circle cx="150" cy="150" r="9" fill="#0a0a0c" stroke="#fff" stroke-width="4"/></svg>`;
+}
+
 // ---------- landing ----------
 
 export function landingPage(o: { botUrl?: string; sampleMemoUrl?: string | null }) {
@@ -123,19 +153,7 @@ export function landingPage(o: { botUrl?: string; sampleMemoUrl?: string | null 
     <div class="cta">${start}${sample}</div>
     <p class="mono" style="color:var(--dim);font-size:14px;margin-top:20px">Read-only · Rook never holds funds or trades for you</p>
   </div>
-  <div class="card lift tint t-green vcard" aria-label="Example verdict">
-    <div class="label">Example verdict</div>
-    ${gauge(3)}
-    <div class="vname serif">Strong early signals</div>
-    <div class="m" style="text-align:center;font-size:15px;margin-top:4px">5 of 5 checks passed · every figure cited</div>
-    <div class="scale"><span>1 High risk</span>·<span>2 Wait</span>·<span>3 Watch</span>·<span style="color:var(--green)">4 Strong</span></div>
-    <div class="rows">
-      <div class="row"><span>Mint authority</span><span>Revoked<i class="check t-green">✓</i></span></div>
-      <div class="row"><span>Freeze authority</span><span>Revoked<i class="check t-green">✓</i></span></div>
-      <div class="row"><span>Liquidity</span><span>$412K<i class="check t-green">✓</i></span></div>
-      <div class="row"><span>Top 10 holders</span><span>18.2%<i class="check t-green">✓</i></span></div>
-    </div>
-  </div>
+  <div class="hero-gauge">${animatedGauge()}</div>
 </section>
 <div class="label" id="how">How it works</div>
 <div class="steps">
