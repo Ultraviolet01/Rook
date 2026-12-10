@@ -112,7 +112,9 @@ export async function investigate(target: string, cfg: Config, opts: RunOptions 
       .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
       .map((b) => b.text)
       .join("")
-      .trim();
+      .trim()
+      // Drop any note before the memo's title (e.g. "I corrected the citations…" after a repair pass).
+      .replace(/^[\s\S]*?(?=^# )/m, "");
     const issues = checkGrounding(memo, ledger);
     const ruleIssues = checkVerdict(memo, ledger);
 

@@ -108,7 +108,7 @@ describe("web: memo and proof pages", () => {
     const f = memoFixture("match");
     const { base } = await start({ memoRoot: f.root });
     const ok = await fetch(`${base}/memo/${f.id}`);
-    expect(await ok.text()).toContain("Verified on Solana");
+    expect(await ok.text()).toContain("recorded on Solana");
     expect((await fetch(`${base}/memo/..%2F..%2Fetc`)).status).toBe(404);
   });
   it("proof headline reflects the actual check", async () => {

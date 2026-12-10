@@ -14,6 +14,13 @@ export interface Evidence {
 export class EvidenceLedger {
   private items: Evidence[] = [];
 
+  /** Rebuild a ledger from a saved evidence.json (for rendering a stored memo). */
+  static from(items: Evidence[]): EvidenceLedger {
+    const l = new EvidenceLedger();
+    l.items = Array.isArray(items) ? [...items] : [];
+    return l;
+  }
+
   add(tool: string, source: string, data: unknown): Evidence {
     const ev: Evidence = {
       id: `E${this.items.length + 1}`,

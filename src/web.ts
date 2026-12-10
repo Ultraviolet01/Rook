@@ -2,11 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
-import { renderMarkdown } from "./markdown.js";
+import { landingPage, memoPage, shell } from "./ui.js";
 import { memoHash } from "./report.js";
 import { isSolanaAddress, newNonce, SIGN_IN_TTL_MS, signInMessage, verifySignature } from "./siws.js";
 import { buildOverview, type Overview } from "./overview.js";
 import type { Store } from "./store.js";
+import type { Evidence } from "./evidence.js";
 import type { WalletAnalytics } from "./wallet.js";
 
 /**
@@ -32,31 +33,10 @@ const SESSION_COOKIE = "rook_session";
 const SESSION_DAYS = 30;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-const CSS = `
-*{box-sizing:border-box}body{margin:0;background:#0d0e0c;color:#e9ece4;font:16px/1.55 Geist,system-ui,sans-serif}
-a{color:#e9ece4}main{max-width:760px;margin:0 auto;padding:24px 20px 64px}
-header{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;margin-bottom:28px}
-h1{font-size:30px;line-height:1.15;letter-spacing:-.02em;margin:0 0 12px}h2{font-size:22px;margin:32px 0 8px}h3{font-size:18px;margin:24px 0 6px}
-.m{color:#a9ae9f}.k{font:500 12px 'Geist Mono',ui-monospace,monospace;color:#8d9283;letter-spacing:.06em;text-transform:uppercase}
-.card{background:#161814;border:1px solid #2a2d26;border-radius:14px;padding:16px 18px;margin:12px 0}
-.bad{border-color:#ff6b4a}.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:52px;border-radius:12px;border:0;font:600 16px Geist,system-ui,sans-serif;cursor:pointer;text-decoration:none;margin:8px 0}
-.b1{background:#e9ece4;color:#0d0e0c}.b2{background:transparent;color:#e9ece4;border:1px solid #3a3d35}
-button:focus-visible,a:focus-visible{outline:2px solid #e9ece4;outline-offset:2px}
-code,.mono{font-family:'Geist Mono',ui-monospace,monospace;font-size:13px;word-break:break-all}
-a.ev{font-family:'Geist Mono',ui-monospace,monospace;color:#d4ff3a;text-decoration:none}
-.tbl{overflow-x:auto}table{border-collapse:collapse;font-size:13px;width:100%}td,th{border-bottom:1px solid #2a2d26;padding:6px 8px;text-align:left;vertical-align:top}
-tr:target{background:#2a2d26}[hidden]{display:none!important}
-`;
-
-const ROOK_SVG = `<svg width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><path d="M5 23h16v-3l-2-2V9l2-2V3h-3v2h-2V3h-4v2H8V3H5v4l2 2v9l-2 2z" fill="#e9ece4"/></svg>`;
+import { esc } from "./ui.js";
 
 function page(title: string, body: string, script = "") {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · Rook</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
-<style>${CSS}</style></head><body><main><header>${ROOK_SVG}Rook</header>${body}</main>${script ? `<script>${script}</script>` : ""}</body></html>`;
+  return shell(title, `<div class="wrap narrow page">${body}</div>`, { script });
 }
 
 /** Client side of Sign in with Solana. Uses the wallet's injected provider: connect, then signMessage. Never a transaction. */
@@ -222,7 +202,9 @@ export function createWeb(d: WebDeps): Server {
     if (req.method === "GET" && path === "/health") return json(res, 200, { ok: true });
 
     if (req.method === "GET" && path === "/") {
-      return send(res, 200, page("Rook", `<h1>Research before the alert.</h1><p class="m">Rook researches new Solana tokens and messages you on Telegram only when every number checks out against its source.</p>${d.botUrl ? `<a class="btn b1" href="${esc(d.botUrl)}">Start on Telegram</a>` : ""}<p class="m" style="font-size:13px">Data by <a href="https://www.coingecko.com/en/api">CoinGecko</a>. Not financial advice.</p>`));
+      // Link the newest memo the gate approved as the sample, if there is one.
+      const run = d.store.recentRuns(50).find((r) => r.approved === 1 && r.memo_dir && memoDir(basename(r.memo_dir)));
+      return send(res, 200, landingPage({ botUrl: d.botUrl, sampleMemoUrl: run ? `/memo/${encodeURIComponent(basename(run.memo_dir!))}` : null }));
     }
 
     if (req.method === "GET" && path === "/connect") return send(res, 200, connectPage(d.botUrl));
@@ -312,13 +294,10 @@ export function createWeb(d: WebDeps): Server {
       const anchor = existsSync(anchorFile) ? (JSON.parse(readFileSync(anchorFile, "utf8")) as { signature: string; hash: string; rpc: string }) : null;
 
       if (memoMatch[1] === "memo") {
-        const proof = anchor ? ` · <a href="/proof/${encodeURIComponent(basename(dir))}">Verified on Solana ↗</a>` : "";
-        // A memo the gate rejected is never presented as a finding.
-        const held = report.match(/\*\*Gate: not approved\.\*\*\s*(.*)/);
-        const banner = held
-          ? `<div class="card bad" role="alert"><b>Held back: this memo failed Rook's own checks</b><p class="m" style="margin:6px 0 0">${esc(held[1])} It was not sent to anyone. Read it as a draft, not a finding.</p></div>`
-          : "";
-        return send(res, 200, page("Memo", `${banner}<p class="m" style="font-size:14px">Rook memo${held ? "" : proof}</p>${renderMarkdown(report)}`));
+        let items: Evidence[] = [];
+        try { items = JSON.parse(evidence) as Evidence[]; } catch { /* render without facts */ }
+        const mint = d.store.runByMemoId(basename(dir))?.mint ?? basename(dir).match(/^([1-9A-HJ-NP-Za-km-z]{32,44})-/)?.[1] ?? null;
+        return send(res, 200, memoPage({ id: basename(dir), mint, report, evidence: items, anchored: Boolean(anchor), botUrl: d.botUrl }));
       }
 
       // Proof page: the headline is the result of the check, never assumed.
