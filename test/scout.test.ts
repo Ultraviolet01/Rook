@@ -53,6 +53,14 @@ describe("triage", () => {
     expect(evaluate({ ...base, volumeH1: 410000, volumeH24: 1900000 }, DEFAULT_RULES, fresh)).toMatchObject({ passed: true, trigger: "traction" });
     expect(evaluate({ ...base, volumeH1: 50000, volumeH24: 1900000 }, DEFAULT_RULES, fresh).reasons.join(" ")).toMatch(/no traction/);
   });
+  it("reserves a slot for a rising token even when higher scores fill the budget", () => {
+    const strong = (i: number) => ({ ...cands()[2], mint: `T${i}`, source: "trending_pools" as const, liquidityUsd: 5_000_000 });
+    const rising = { ...cands()[2], mint: "R1", source: "rising_pools" as const, volumeH1: 410000, volumeH24: 1900000 };
+    const ds = triage([strong(1), strong(2), rising], { ...DEFAULT_RULES, maxResearchPerHour: 2 }, fresh);
+
+    expect(ds.find((d) => d.candidate.mint === "R1")!.selected).toBe(true);
+    expect(ds.filter((d) => d.selected)).toHaveLength(2);
+  });
   it("honours the cooldown", () => {
     const d = evaluate(cands()[0], DEFAULT_RULES, { hoursSinceResearch: () => 2, researchedLastHour: 0 });
     expect(d.reasons.join(" ")).toMatch(/cooldown/);

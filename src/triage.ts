@@ -93,8 +93,7 @@ export function evaluate(c: Candidate, rules: TriageRules, ctx: TriageContext): 
   const score =
     Math.log10(Math.max(c.liquidityUsd, 1)) +
     Math.log10(Math.max(c.buyersH1 ?? c.txH1 / 2, 1)) +
-    Math.log2(Math.max(spike ?? 1, 1)) +
-    (c.source === "trending_pools" ? 0.5 : 0);
+    Math.log2(Math.max(spike ?? 1, 1));
   return { candidate: c, trigger, passed, score: Math.round(score * 100) / 100, reasons: passed ? passes : fails };
 }
 
@@ -108,8 +107,11 @@ export function triage(cands: Candidate[], rules: TriageRules, ctx: TriageContex
     if (!prev || (d.passed && !prev.passed) || (d.passed === prev.passed && d.score > prev.score)) best.set(c.mint, d);
   }
   let budget = Math.max(0, rules.maxResearchPerHour - ctx.researchedLastHour);
-  return [...best.values()]
-    .sort((a, b) => Number(b.passed) - Number(a.passed) || b.score - a.score)
+  const ranked = [...best.values()].sort((a, b) => Number(b.passed) - Number(a.passed) || b.score - a.score);
+  // Reserve one slot for the best older token that is rising before it trends: move it to the front.
+  const rising = ranked.findIndex((d) => d.passed && d.candidate.source === "rising_pools");
+  if (rising > 0) ranked.unshift(...ranked.splice(rising, 1));
+  return ranked
     .map((d) => {
       const selected = d.passed && budget > 0;
       if (selected) budget--;
