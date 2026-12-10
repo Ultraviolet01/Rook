@@ -14,13 +14,13 @@ Built for the CoinGecko API × Superteam **Long Tail** hackathon, AI Agents trac
 | **Telegram bot** | [@rookins_bot](https://t.me/rookins_bot) |
 | **Code** | this repo, `main` branch |
 
-1. **Telegram.** Send `/start` to [@rookins_bot](https://t.me/rookins_bot) to see the commands. Send `/check <CA>` with any Solana token's contract address (for example `JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN`). Rook replies with its research steps, then a memo card that shows the verdict, the checks that passed, a **Sources** button and a link to the full memo.
-2. **Web app.** Open https://userook.vercel.app and tap **Start watching**. Connect Phantom, Solflare or Backpack; you only sign a message, never a transaction. Rook asks before it reads your wallet, then shows:
+1. **Web app.** Open https://userook.vercel.app and tap **Start watching**. Connect Phantom, Solflare or Backpack; you only sign a message, never a transaction. Rook asks before it reads your wallet, then shows:
    - **Portfolio**: your holdings with value, 24h change and **unrealized profit**. Rook works out cost basis from your own on-chain buys.
    - **Token page**: tap a holding for its chart, your position and Rook's research. If the token has no memo yet, press **Research this token**.
    - **Alerts**: approved memos for the verdicts you chose.
    - **Activity**: what the scout saw, what it dropped and why, and what it researched.
-   - **Settings**: verdict filters, opt-in holdings watching and Connect Telegram.
+   - **Settings**: verdict filters, opt-in holdings watching and **Connect Telegram**.
+2. **Telegram.** In Settings, tap **Connect Telegram**. It opens [@rookins_bot](https://t.me/rookins_bot) already linked to your account, and the bot lists its commands. Send `/check <CA>` with any Solana token's contract address. Rook replies with its research steps, then a memo card with the verdict, the checks that passed, a **Sources** button and a link to the full memo. The bot only works for chats linked from the website; opened directly, it points you to the site.
 3. **Proof.** Open any memo's **/proof** page. It recomputes the memo's SHA-256 and checks it against the Solana devnet transaction that recorded it.
 
 The deployed agent runs on Claude Haiku 5.5. The scout checks CoinGecko every 2 minutes and researches at most 6 tokens an hour, so alerts are deliberately rare. The **Activity** tab shows that it is working between alerts.
@@ -136,7 +136,7 @@ npm start -- bot               # bot + scout: approved memos are sent to subscri
 npm start -- bot --no-scout    # bot only: /check, /watch, /settings
 ```
 
-`/start` lists every command with what it does, and the same list fills Telegram's `/` menu. Commands: `/check <CA>`, `/watch <CA>`, `/unwatch <CA>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/connect`, `/portfolio`, `/unlink`, `/help`.
+The bot is unlocked from the website: Settings → **Connect Telegram** opens it with a one-time link (`/start w_<token>`, 10 minutes) that moves the web account (wallet, settings, watchlist) onto that chat. A chat that wasn't linked this way gets a pointer to the site for every command, and no alerts. `/start` lists every command with what it does, and the same list fills Telegram's `/` menu. Commands: `/check <CA>`, `/watch <CA>`, `/unwatch <CA>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/portfolio`, `/unlink` (disconnect the chat), `/help`.
 
 - **Only gated memos are sent.** A memo the gate rejects is never broadcast; `/check` shows "memo held back" with the reasons instead.
 - **Checks count.** Every card shows e.g. "4 of 5 checks passed · 1 warning": mint authority revoked, freeze authority revoked, no live Token-2022 transfer-fee authority (someone who can change the fee on every transfer), liquidity of at least $15k (summed pool reserves), and top 10 wallets holding at most 25%. A live mint, freeze or transfer-fee authority blocks "Strong early signals" and "Worth watching". A check that could not run is **unknown, never safe**, and blocks "Strong early signals" and "Worth watching".

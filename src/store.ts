@@ -199,7 +199,7 @@ export class Store {
 
   /** Telegram chats only: web-only accounts have ids at or below WEB_ID_BASE and can't receive messages. */
   chatIds(): number[] {
-    return (this.db.prepare("SELECT chat_id FROM chats WHERE chat_id > ?").all(WEB_ID_BASE) as { chat_id: number }[]).map((r) => Number(r.chat_id));
+    return (this.db.prepare("SELECT chat_id FROM chats WHERE chat_id > ? AND wallet IS NOT NULL").all(WEB_ID_BASE) as { chat_id: number }[]).map((r) => Number(r.chat_id));
   }
 
   /** The account for a wallet: its Telegram chat if one linked it, else a web-only account created on first sign-in. */

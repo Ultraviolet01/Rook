@@ -57,7 +57,10 @@ function setup(research: (mint: string) => Promise<MemoCard> = async () => card(
   const api = new FakeApi();
   const store = new Store(":memory:");
   let liq: number | null = 100_000;
-  const bot = new Bot({ api, store, research, liquidity: async () => liq, now: () => now });
+  const bot = new Bot({ api, store, research, liquidity: async () => liq, now: () => now, webUrl: "https://rook.test" });
+  // Chats reach the bot linked from the website; the gate itself is tested separately.
+  store.addChat(CHAT, "2026-12-09T00:00:00Z");
+  store.completeSignIn("n", "t", CHAT, "WALLET111");
   return { api, store, bot, setLiq: (v: number | null) => (liq = v) };
 }
 
@@ -79,14 +82,34 @@ describe("renderCard", () => {
 });
 
 describe("Bot commands", () => {
-  it("/start lists every command first, then the hello with buttons, then defaults", async () => {
+  it("/start in a linked chat lists every command, then the alert settings", async () => {
     const { api, store, bot } = setup();
     await bot.handle(msg("/start"));
     expect(store.chatIds()).toEqual([CHAT]);
-    for (const c of ["/check", "/watch", "/unwatch", "/watchlist", "/portfolio", "/settings", "/quiet", "/connect", "/unlink", "/help"])
+    for (const c of ["/check", "/watch", "/unwatch", "/watchlist", "/portfolio", "/settings", "/quiet", "/unlink", "/help"])
       expect(api.sent[0].html).toContain(c);
-    expect(api.sent[1].o?.keyboard?.flat().map((b) => b.text)).toEqual(["🔗 Connect wallet", "Skip for now"]);
-    expect(api.sent[2].html).toContain("Max 6 an hour");
+    expect(api.sent[0].html).not.toContain("/connect");
+    expect(api.sent[1].html).toContain("Max 6 an hour");
+  });
+  it("a chat not linked from the website is sent there for every command, and gets no broadcasts", async () => {
+    const { api, store, bot } = setup();
+    for (const t of ["/start", "/check JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "/portfolio", "/help"]) {
+      api.sent = [];
+      await bot.handle({ update_id: 1, message: { message_id: 1, chat: { id: 77 }, text: t } });
+      expect(api.sent).toHaveLength(1);
+      expect(api.sent[0].html).toContain("Connect Telegram");
+      expect(api.sent[0].o?.keyboard?.flat()[0]).toMatchObject({ text: "Open Rook", url: "https://rook.test/overview" });
+    }
+    expect(store.chatIds()).toEqual([CHAT]);
+    expect(await bot.broadcast(card())).toBe(1);
+  });
+  it("/unlink disconnects the chat, after which it is sent to the website", async () => {
+    const { api, store, bot } = setup();
+    await bot.handle(msg("/unlink"));
+    expect(api.sent.at(-1)!.html).toContain("Disconnected");
+    expect(store.chatIds()).toEqual([]);
+    await bot.handle(msg("/watchlist"));
+    expect(api.sent.at(-1)!.html).toContain("Connect Telegram");
   });
   it("/check edits one message from researching into the card", async () => {
     const { api, bot } = setup();
@@ -191,7 +214,7 @@ describe("holders get High risk alerts", () => {
     const api = new FakeApi();
     const store = new Store(":memory:");
     const bot = new Bot({ api, store, research: async () => card(), holding: async () => 12_400 });
-    await bot.handle(msg("/start"));
+    store.addChat(CHAT, "2026-12-09T00:00:00Z");
     store.completeSignIn("n", "t", CHAT, "Wallet1111111111111111111111111111111111111");
     expect(await bot.broadcast(card({ verdict: "High risk" }))).toBe(1);
     expect(api.sent.at(-1)!.html).toContain("You hold 12,400 (1.24% of supply)");
@@ -216,6 +239,7 @@ describe("holdings watching (opt-in)", () => {
 describe("connect Telegram from the web app", () => {
   it("moves the web account (wallet, settings, watches, sessions) onto the Telegram chat, once", async () => {
     const { api, store, bot } = setup();
+    store.unlinkWallet(CHAT); // a chat that hasn't been linked yet
     const web = store.accountForWallet("WALLET111", "2026-12-09T11:00:00Z");
     store.setSettings(web, { ...store.settings(web), walletScan: "allowed" });
     store.watch(web, "MINT1", "M1", "t", null, null);

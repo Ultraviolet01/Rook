@@ -124,7 +124,7 @@ export function defaultsText(s: ChatSettings) {
 
 /** Every command with what it does. Also registered as Telegram's "/" menu. */
 export const COMMANDS: [string, string, string][] = [
-  ["start", "", "show this list and connect a wallet"],
+  ["start", "", "show this list"],
   ["check", " &lt;CA&gt;", "research a token by its contract address (CA)"],
   ["watch", " &lt;CA&gt;", "watch a token: alerts if its liquidity drains"],
   ["unwatch", " &lt;CA&gt;", "stop watching a token"],
@@ -132,8 +132,7 @@ export const COMMANDS: [string, string, string][] = [
   ["portfolio", "", "your linked wallet: value, profit, 24h change, risk"],
   ["settings", "", "choose which verdicts alert you"],
   ["quiet", " &lt;start&gt; &lt;end&gt;", "quiet hours in UTC, or /quiet off"],
-  ["connect", "", "link a Solana wallet (sign a message, never a transaction)"],
-  ["unlink", "", "remove your linked wallet"],
+  ["unlink", "", "disconnect this chat from your Rook account"],
   ["help", "", "show this list again"],
 ];
 
@@ -241,6 +240,9 @@ Rook only reads your public balances. /unlink removes it.`);
     const cmd = rawCmd.toLowerCase().replace(/@\w+$/, "");
     const { api, store } = this.d;
 
+    // The bot works only for chats linked from the website (Settings → Connect Telegram).
+    if (!(cmd === "/start" && args[0]?.startsWith("w_")) && !store.wallet(chat)) return this.sendToSite(chat);
+
     switch (cmd) {
       case "/start": {
         // Opened from the web app's "Connect Telegram": move that account here.
@@ -248,16 +250,13 @@ Rook only reads your public balances. /unlink removes it.`);
           const r = store.connectTelegram(args[0].slice(2), chat, this.iso());
           if ("ok" in r) {
             await api.send(chat, `✓ <b>Telegram connected.</b>${r.wallet ? ` Wallet ${esc(short(r.wallet))} and your watchlist are linked here.` : ""} Rook will send alerts to this chat.`);
+            await api.send(chat, HELP_TEXT);
             return void (await api.send(chat, defaultsText(store.settings(chat))));
           }
           await api.send(chat, r.error === "expired" ? "That link expired. Press Connect Telegram in the app's settings again." : "That link was already used or isn't valid. Press Connect Telegram in the app's settings again.");
           return;
         }
-        store.addChat(chat, this.iso());
-        const url = this.connectUrl(chat);
-        const connect = url ? { text: "🔗 Connect wallet", url } : { text: "🔗 Connect wallet", callback_data: "connect" };
         await api.send(chat, HELP_TEXT);
-        await api.send(chat, START_TEXT, { keyboard: [[connect], [{ text: "Skip for now", callback_data: "skip" }]] });
         await api.send(chat, defaultsText(store.settings(chat)));
         return;
       }
@@ -279,18 +278,34 @@ Rook only reads your public balances. /unlink removes it.`);
         return void (await api.send(chat, this.settingsText(chat), { keyboard: this.settingsKeyboard(chat) }));
       case "/quiet":
         return this.quiet(chat, args);
-      case "/connect":
-        return void (await api.send(chat, this.connectText(chat)));
       case "/portfolio":
         return this.portfolio(chat);
       case "/unlink":
         store.unlinkWallet(chat);
         store.clearHoldingWatches(chat);
-        return void (await api.send(chat, "Wallet unlinked. Rook no longer reads its balances."));
+        return void (await api.send(chat, `Disconnected. This chat is no longer linked to your Rook account and won't get alerts. To use the bot again, tap Connect Telegram in Settings on ${esc(this.siteUrl() ?? "the Rook website")}.`));
       default:
         if (SOL_ADDRESS.test(cmd.replace(/^\//, ""))) return this.check(chat, cmd.replace(/^\//, ""), m.message_id);
         if (cmd.startsWith("/")) return void (await api.send(chat, `I don't know that command.\n\n${HELP_TEXT}`));
     }
+  }
+
+  private siteUrl(): string | undefined {
+    const w = this.d.webUrl?.replace(/\/$/, "");
+    return w ? `${w}/overview` : undefined;
+  }
+
+  /** Chats that weren't linked from the website get pointed there. */
+  private async sendToSite(chat: number) {
+    const url = this.siteUrl();
+    const text = [
+      "I'm <b>Rook</b>. I research new Solana tokens and message you only when every number checks out against its source.",
+      "",
+      "Rook starts on the website:",
+      "1. Connect your Solana wallet (you only sign a message, never a transaction).",
+      "2. In <b>Settings</b>, tap <b>Connect Telegram</b>. It brings you back here, linked.",
+    ].join("\n");
+    await this.d.api.send(chat, text, url ? { keyboard: [[{ text: "Open Rook", url }]] } : undefined);
   }
 
   private connectText(chat: number) {
@@ -426,10 +441,9 @@ Rook only reads your public balances. /unlink removes it.`);
     const arg = colon < 0 ? "" : data.slice(colon + 1);
     const { api, store } = this.d;
 
-    if (data === "skip") return void (await api.answer(q.id, "OK. Send /connect any time."));
-    if (data === "connect") {
+    if (!store.wallet(chat)) {
       await api.answer(q.id);
-      return void (await api.send(chat, this.connectText(chat)));
+      return this.sendToSite(chat);
     }
     switch (kind) {
       case "w": {

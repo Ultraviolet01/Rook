@@ -85,12 +85,12 @@ class FakeApi implements TelegramApi {
 }
 
 describe("/portfolio", () => {
-  it("asks to connect without a wallet, and shows analytics with one", async () => {
+  it("sends an unlinked chat to the website, and shows analytics once linked", async () => {
     const api = new FakeApi();
     const store = new Store(":memory:");
     const bot = new Bot({ api, store, research: async () => { throw new Error(); }, analyze: (o) => analyzeWallet(o, deps()) });
     await bot.handle({ update_id: 1, message: { message_id: 1, chat: { id: 5 }, text: "/portfolio" } });
-    expect(api.sent.at(-1)).toContain("No wallet linked");
+    expect(api.sent.at(-1)).toContain("Connect Telegram");
     store.addChat(5, "2026-12-10T00:00:00Z");
     store.completeSignIn("n", "t", 5, "OwnerWallet1111");
     await bot.handle({ update_id: 2, message: { message_id: 2, chat: { id: 5 }, text: "/portfolio" } });
