@@ -37,11 +37,14 @@ export function extractFigures(line: string): Figure[] {
     .replace(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g, " ") // Solana addresses
     .replace(/\b\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?\b/g, " ") // dates
     .replace(/\b(?:top|last|past|next)[\s-]+\d+\b/gi, " ") // "top 10", "last 30"
-    .replace(/\b\d+\s*(?:h|d|days?|hours?|weeks?|months?|years?)\b/gi, " "); // "24h", "7 days"
+    .replace(/\b\d+\s*(?:h|d|days?|hours?|weeks?|months?|years?)\b/gi, " ") // "24h", "7 days"
+    .replace(/\bToken[\s-]?2022\b/gi, " "); // the Token-2022 program's name, not a figure
+  // Rook's trade sampler returns at most 300 trades; "a sample of 300 trades" describes the tool, not the token.
+  const noSample = /\btrades?\b/i.test(line) ? cleaned.replace(/(?<![\d.,$])\b300\b(?![\d%]|[.,]\d|\s*(?:[kKmMbB]\b|million|billion))/g, " ") : cleaned;
 
   const re = /(\$)?(-?\d[\d,]*(?:\.\d+)?)\s*([kKmMbBtT](?![a-zA-Z])|million|billion|thousand|trillion)?\s*(%)?/g;
   const out: Figure[] = [];
-  for (const m of cleaned.matchAll(re)) {
+  for (const m of noSample.matchAll(re)) {
     const [, dollar, num, suf, pct] = m;
     const digits = num.replace(/,/g, "");
     const raw = Number(digits);

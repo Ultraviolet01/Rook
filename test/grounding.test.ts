@@ -11,6 +11,16 @@ function ledger() {
 }
 
 describe("extractFigures", () => {
+  it("ignores the Token-2022 program name and the trade sampler's 300-trade size (seen in production)", () => {
+    expect(extractFigures("- Token program: Token-2022, no risky extensions [E1]")).toEqual([]);
+    expect(extractFigures("- In a 300-trade sample, buys were 63.5% of volume [E11]").map((f) => f.text)).toEqual(["63.5%"]);
+    expect(extractFigures("- the 300 sampled trades span 70 seconds [E18]")).toEqual([]);
+    expect(extractFigures("- trades return at most 300, and OHLCV is daily only.")).toEqual([]);
+    // 300 is still a figure when it is a value, or when the line isn't about trades
+    expect(extractFigures("- 300 trades worth $300K [E2]").map((f) => f.text)).toEqual(["$300K"]);
+    expect(extractFigures("- 300 holders [E3]").length).toBe(1);
+  });
+
   it("parses money, suffixes and percents", () => {
     const f = extractFigures("Price $0.81, FDV $1.23B, volume 48.2M and 41.3% held [E1]");
     expect(f.map((x) => x.value)).toEqual([0.81, 1.23e9, 48.2e6, 41.3]);
