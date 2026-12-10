@@ -147,7 +147,7 @@ describe("web app onboarding (no Telegram)", () => {
     const store = new Store(":memory:");
     const server = createWeb({
       store, origin: "https://rook.test",
-      analyze: async (owner) => { scans++; return { owner, totalUsd: 10, holdings: [] } as any; },
+      analyze: async (owner) => { scans++; return { owner, totalUsd: 10, change24hPct: null, tokenCount: 0, holdings: [], concentration: { topHoldingPct: 0, top3Pct: 0 }, risk: { highRiskPct: 0, notResearchedPct: 0, byVerdict: {} } } as any; },
     });
     await new Promise<void>((r) => server.listen(0, r));
     servers.push(server);
@@ -184,5 +184,9 @@ describe("web app onboarding (no Telegram)", () => {
 
     // Web-only accounts never get Telegram messages.
     expect(store.chatIds()).toEqual([]);
+
+    // Settings offers Connect Telegram; without a bot configured the server says so.
+    expect(await (await get("/overview")).text()).toContain("Connect Telegram");
+    expect((await post("/api/telegram/connect", {})).status).toBe(503);
   });
 });

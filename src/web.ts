@@ -221,6 +221,17 @@ export function createWeb(d: WebDeps): Server {
       return json(res, 200, { message, nonce });
     }
 
+    // Settings → Connect Telegram: a one-time deep link; the bot's /start w_<token> moves this account to that chat.
+    if (req.method === "POST" && path === "/api/telegram/connect") {
+      const chat = sessionChat();
+      if (chat === null) return json(res, 401, { error: "Sign in first." });
+      if (!d.botUrl) return json(res, 503, { error: "Telegram isn't set up on this server." });
+      if (d.store.isTelegramChat(chat)) return json(res, 200, { connected: true });
+      const token = randomBytes(24).toString("base64url");
+      d.store.createTelegramLink(token, chat, new Date(now() + 10 * 60_000).toISOString());
+      return json(res, 200, { url: `${d.botUrl.replace(/\/$/, "")}?start=w_${token}` });
+    }
+
     // The user's choice about scanning the wallet's holdings. Nothing is read until they allow it.
     if (req.method === "POST" && path === "/api/scan") {
       const chat = sessionChat();

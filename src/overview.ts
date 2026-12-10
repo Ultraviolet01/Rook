@@ -13,6 +13,8 @@ export interface Overview {
   memos: { mint: string; symbol: string | null; verdict: string | null; approved: boolean | null; status: string; startedAt: string; trigger: string | null; memoId: string | null }[];
   scout: { last24h: ReturnType<Store["scoutStats"]> };
   settings: ChatSettings;
+  /** Whether alerts can reach this account on Telegram. */
+  telegram: { connected: boolean };
 }
 
 export interface OverviewDeps {
@@ -52,6 +54,7 @@ export async function buildOverview(chatId: number, d: OverviewDeps): Promise<Ov
     })),
     scout: { last24h: d.store.scoutStats(new Date(now - 86_400_000).toISOString()) },
     settings: d.store.settings(chatId),
+    telegram: { connected: d.store.isTelegramChat(chatId) },
   };
 }
 

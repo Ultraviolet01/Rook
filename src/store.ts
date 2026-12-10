@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS alerts (
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_chat ON alerts (chat_id, sent_at);
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tg_links (token TEXT PRIMARY KEY, web_chat INTEGER NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS link_tokens (token TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sign_ins (
   nonce TEXT PRIMARY KEY, token TEXT NOT NULL, address TEXT NOT NULL, message TEXT NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0
@@ -171,6 +172,10 @@ export class Store {
     return Number(r.changes) > 0;
   }
 
+  isTelegramChat(chatId: number) {
+    return chatId > WEB_ID_BASE;
+  }
+
   /** Telegram chats only: web-only accounts have ids at or below WEB_ID_BASE and can't receive messages. */
   chatIds(): number[] {
     return (this.db.prepare("SELECT chat_id FROM chats WHERE chat_id > ?").all(WEB_ID_BASE) as { chat_id: number }[]).map((r) => Number(r.chat_id));
@@ -184,6 +189,42 @@ export class Store {
     const id = Math.min(WEB_ID_BASE, (min ?? WEB_ID_BASE + 1) - 1);
     this.db.prepare("INSERT INTO chats (chat_id, joined_at, settings, wallet) VALUES (?, ?, ?, ?)").run(id, at, JSON.stringify({ ...DEFAULT_SETTINGS, walletScan: "pending" }), address);
     return id;
+  }
+
+  // ---- Connect Telegram from the web app ----
+
+  createTelegramLink(token: string, webChat: number, expiresAt: string) {
+    this.db.prepare("INSERT INTO tg_links (token, web_chat, expires_at) VALUES (?, ?, ?)").run(token, webChat, expiresAt);
+  }
+
+  /** Move a web-only account onto a Telegram chat: wallet, settings, watches, mutes, alerts and web sessions. One-time token. */
+  connectTelegram(token: string, tgChat: number, at: string): { ok: true; wallet: string | null } | { error: "invalid" | "used" | "expired" } {
+    const row = this.db.prepare("SELECT web_chat, expires_at, used FROM tg_links WHERE token = ?").get(token) as { web_chat: number; expires_at: string; used: number } | undefined;
+    if (!row) return { error: "invalid" };
+    if (row.used) return { error: "used" };
+    if (row.expires_at < at) return { error: "expired" };
+    const web = Number(row.web_chat);
+    const wallet = this.wallet(web);
+    const settings = this.settings(web);
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("UPDATE tg_links SET used = 1 WHERE token = ?").run(token);
+      this.addChat(tgChat, at);
+      this.setSettings(tgChat, settings);
+      this.db.prepare("UPDATE chats SET wallet = ? WHERE chat_id = ?").run(wallet, tgChat);
+      for (const t of ["watches", "mutes"]) {
+        this.db.prepare(`UPDATE OR IGNORE ${t} SET chat_id = ? WHERE chat_id = ?`).run(tgChat, web);
+        this.db.prepare(`DELETE FROM ${t} WHERE chat_id = ?`).run(web);
+      }
+      this.db.prepare("UPDATE alerts SET chat_id = ? WHERE chat_id = ?").run(tgChat, web);
+      this.db.prepare("UPDATE sessions SET chat_id = ? WHERE chat_id = ?").run(tgChat, web);
+      this.db.prepare("DELETE FROM chats WHERE chat_id = ?").run(web);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    return { ok: true, wallet };
   }
 
   /** Mark a web sign-in nonce used. */

@@ -77,7 +77,7 @@ ${a.holdings.slice(0, 8).map((h) => `<div class="row"><span>${esc(h.symbol ?? sh
   return `<div class="wrap ov"><div class="label">Overview${o.wallet.address ? ` · ${esc(short(o.wallet.address))}` : ""}</div><h1>Your Rook</h1>
 <div class="grid">
   <div class="card lift panel"><h3>Portfolio</h3>${portfolio}</div>
-  <div class="card panel"><h3>Watching</h3>${list(o.watchlist.map((w) => `<div class="row"><span>${esc(w.symbol ?? short(w.mint))}</span><span class="m">${esc(w.verdict ?? "not researched")}</span></div>`), "Nothing watched yet. Tap 👁 Watch on any memo in Telegram.")}</div>
+  <div class="card panel"><h3>Watching</h3>${list(o.watchlist.map((w) => `<div class="row"><span>${esc(w.symbol ?? short(w.mint))}</span><span class="m">${esc(w.verdict ?? "not researched")}</span></div>`), o.telegram.connected ? "Nothing watched yet. Tap 👁 Watch on any memo in Telegram." : "Nothing watched yet. Connect Telegram in Settings to watch tokens and get alerts.")}</div>
 </div>
 <div class="grid">
   <div class="card panel"><h3>Recent memos</h3>${list(o.memos.slice(0, 8).map((m) => `<div class="row"><span>${m.memoId ? `<a href="/memo/${encodeURIComponent(m.memoId)}">${esc(m.symbol ?? short(m.mint))}</a>` : esc(m.symbol ?? short(m.mint))}</span><span class="m">${esc(m.verdict ?? m.status)}${m.approved === false ? " · held back" : ""}</span></div>`), "No memos yet.")}</div>
@@ -88,6 +88,14 @@ ${a.holdings.slice(0, 8).map((h) => `<div class="row"><span>${esc(h.symbol ?? sh
     <div class="row"><span class="m">Approved · held back</span><span class="mono">${s.approved} · ${s.heldBack}</span></div>
   </div>
 </div>
+<div class="label" style="margin-top:32px" id="settings">Settings</div>
+<div class="grid"><div class="card panel">
+  <div class="row"><span><b>Telegram</b><br><span class="m" style="font-size:14px">${o.telegram.connected ? "Connected. Alerts arrive in your Telegram chat." : "Connect Telegram to get Rook's alerts as messages."}</span></span>
+  <span>${o.telegram.connected ? `<span class="chip t-green">✓ Connected</span>` : `<button class="btn primary sm" id="tg" type="button">Connect Telegram</button>`}</span></div>
+  <div class="row"><span><b>Holdings scan</b><br><span class="m" style="font-size:14px">${o.settings.walletScan === "skipped" || o.settings.walletScan === "pending" ? "Off. Rook isn't reading your balances." : "On. Rook reads your public balances."}</span></span>
+  <span>${o.settings.walletScan === "skipped" || o.settings.walletScan === "pending" ? `<button class="btn ghost sm" data-open-consent type="button">Turn on</button>` : `<button class="btn ghost sm" id="scanoff" type="button">Turn off</button>`}</span></div>
+  <p class="err" id="tgerr" hidden></p>
+</div><div></div></div>
 <button class="btn ghost sm" id="signout" type="button" style="margin-top:24px">Sign out</button></div>`;
 }
 
@@ -143,6 +151,10 @@ document.addEventListener('click',(e)=>{
   const t=e.target;
   if(t.id==='allow')scan();
   if(t.id==='skip')post('/api/scan',{allow:false}).finally(()=>location.reload());
+  if(t.id==='scanoff')post('/api/scan',{allow:false}).finally(()=>location.reload());
+  if(t.id==='tg'){const w=window.open('','_blank');post('/api/telegram/connect').then((j)=>{if(j.connected)return location.reload();if(w)w.location=j.url;else location.href=j.url;t.textContent='Waiting for Telegram…';t.disabled=true;
+    const poll=setInterval(async()=>{const o=await fetch('/api/overview',{cache:'no-store'}).then((r)=>r.json()).catch(()=>null);if(o&&o.telegram&&o.telegram.connected){clearInterval(poll);location.reload();}},2500);
+  }).catch((e)=>{if(w)w.close();$('tgerr').hidden=false;$('tgerr').textContent=e.message;});}
   if(t.id==='signout')fetch('/api/logout',{method:'POST'}).then(()=>location.reload());
   if(t.closest&&t.closest('[data-open-consent]')){document.body.classList.add('blurred');$('veil').hidden=false;step('consent');}
 });

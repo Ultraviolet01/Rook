@@ -210,3 +210,26 @@ describe("holdings watching (opt-in)", () => {
     expect(store.watches(1).map((w) => w.mint)).toEqual(["MANUAL"]);
   });
 });
+
+describe("connect Telegram from the web app", () => {
+  it("moves the web account (wallet, settings, watches, sessions) onto the Telegram chat, once", async () => {
+    const { api, store, bot } = setup();
+    const web = store.accountForWallet("WALLET111", "2026-12-09T11:00:00Z");
+    store.setSettings(web, { ...store.settings(web), walletScan: "allowed" });
+    store.watch(web, "MINT1", "M1", "t", null, null);
+    store.createSession("h", web, "2099-01-01T00:00:00Z");
+    store.createTelegramLink("tok", web, "2026-12-09T12:10:00Z");
+    expect(store.chatIds()).toEqual([]);
+
+    await bot.handle(msg("/start w_tok"));
+    expect(api.sent[0].html).toContain("Telegram connected");
+    expect(store.wallet(CHAT)).toBe("WALLET111");
+    expect(store.settings(CHAT).walletScan).toBe("allowed");
+    expect(store.watches(CHAT).map((w) => w.mint)).toEqual(["MINT1"]);
+    expect(store.sessionChat("h", "2026-12-09T12:00:00Z")).toBe(CHAT);
+    expect(store.chatIds()).toEqual([CHAT]);
+
+    await bot.handle(msg("/start w_tok", 2));
+    expect(api.sent.at(-1)!.html).toMatch(/already used/);
+  });
+});

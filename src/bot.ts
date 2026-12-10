@@ -236,6 +236,16 @@ Rook only reads your public balances. /unlink removes it.`);
 
     switch (cmd) {
       case "/start": {
+        // Opened from the web app's "Connect Telegram": move that account here.
+        if (args[0]?.startsWith("w_")) {
+          const r = store.connectTelegram(args[0].slice(2), chat, this.iso());
+          if ("ok" in r) {
+            await api.send(chat, `✓ <b>Telegram connected.</b>${r.wallet ? ` Wallet ${esc(short(r.wallet))} and your watchlist are linked here.` : ""} Rook will send alerts to this chat.`);
+            return void (await api.send(chat, defaultsText(store.settings(chat))));
+          }
+          await api.send(chat, r.error === "expired" ? "That link expired. Press Connect Telegram in the app's settings again." : "That link was already used or isn't valid. Press Connect Telegram in the app's settings again.");
+          return;
+        }
         store.addChat(chat, this.iso());
         const url = this.connectUrl(chat);
         const connect = url ? { text: "🔗 Connect wallet", url } : { text: "🔗 Connect wallet", callback_data: "connect" };
