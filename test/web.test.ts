@@ -186,7 +186,7 @@ describe("web app onboarding (no Telegram)", () => {
     expect(store.chatIds()).toEqual([]);
 
     // Settings offers Connect Telegram; without a bot configured the server says so.
-    expect(await (await get("/overview")).text()).toContain("Connect Telegram");
+    expect(await (await get("/overview")).text()).toContain("Connect to get Rook's alerts");
     expect((await post("/api/telegram/connect", {})).status).toBe(503);
 
     // Settings: verdict toggles save; watching holdings needs Telegram.

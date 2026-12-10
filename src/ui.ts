@@ -221,6 +221,44 @@ export function memoFacts(items: Evidence[]) {
 }
 export type MemoFacts = ReturnType<typeof memoFacts>;
 
+/** What an alert card needs from a memo: verdict, one-line why, price, a price line, pool age and DEX, source count. */
+export interface MemoSummary {
+  verdict: Verdict | null;
+  why: string;
+  price: number | null;
+  change24h: number | null;
+  spark: number[];
+  poolCreatedAt: string | null;
+  dex: string | null;
+  sources: number;
+}
+
+/** Shortens text at a word boundary. */
+export function clip(text: string, max: number) {
+  if (text.length <= max) return text;
+  return text.slice(0, max).replace(/[\s,;:]+\S*$/, "") + "…";
+}
+
+export function memoSummary(report: string, items: Evidence[]): MemoSummary {
+  const f = memoFacts(items);
+  const ohlcv = items.filter((e) => e.tool === "onchain_pool_ohlcv").at(-1)?.data as AnyObj | undefined;
+  const rows = (Array.isArray(ohlcv?.rows) ? (ohlcv!.rows as unknown[][]) : []).map((r) => Number(r[4])).filter(Number.isFinite);
+  const pools = items.filter((e) => e.tool === "onchain_token_pools").at(-1)?.data;
+  const p0 = (Array.isArray(pools) ? (pools as AnyObj[])[0] : undefined) ?? {};
+  const whyLine = (report.match(/\*\*Verdict:?\*\*:?\s*(.+)/)?.[1] ?? "").replace(/^[^.]*\.\s*/, "");
+  const firstSentence = whyLine.match(/^(.+?[.!?])(\s|$)/)?.[1] ?? whyLine;
+  return {
+    verdict: parseVerdict(report),
+    why: clip(firstSentence.replace(/\s*\[E\d+\]/g, ""), 110),
+    price: f.price.value,
+    change24h: f.change24h.value,
+    spark: rows.reverse().slice(-30), // rows come newest first
+    poolCreatedAt: typeof p0.created_at === "string" ? p0.created_at : null,
+    dex: typeof p0.dex === "string" ? p0.dex : null,
+    sources: items.length,
+  };
+}
+
 const CHECK_LABEL: Record<string, string> = { mint: "Mint authority", freeze: "Freeze authority", transfer_fee: "Transfer fee", liquidity: "Liquidity ≥ $15K", holders: "Top 10 holders ≤ 25%" };
 
 /** Short value for a check row: the figure, not the sentence. */

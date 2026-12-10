@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
-import { landingPage, memoPage, shell } from "./ui.js";
+import { landingPage, memoPage, memoSummary, shell, type MemoSummary } from "./ui.js";
 import { appPage } from "./app-ui.js";
 import { memoHash } from "./report.js";
 import { isSolanaAddress, newNonce, SIGN_IN_TTL_MS, signInMessage, verifySignature } from "./siws.js";
@@ -169,6 +169,24 @@ export function createWeb(d: WebDeps): Server {
   const domain = new URL(d.origin).host;
 
   const memoDir = (id: string) => (MEMO_ID.test(id) && existsSync(join(memoRoot, id, "memo.md")) ? join(memoRoot, id) : null);
+  // Memo summaries for alert cards. Memos never change once written, so they're cached by id.
+  const summaries = new Map<string, MemoSummary | null>();
+  const summaryOf = (id: string): MemoSummary | null => {
+    if (summaries.has(id)) return summaries.get(id)!;
+    const dir = memoDir(id);
+    let v: MemoSummary | null = null;
+    if (dir) {
+      try {
+        const ev = existsSync(join(dir, "evidence.json")) ? (JSON.parse(readFileSync(join(dir, "evidence.json"), "utf8")) as Evidence[]) : [];
+        v = memoSummary(readFileSync(join(dir, "memo.md"), "utf8"), ev);
+      } catch {
+        v = null;
+      }
+    }
+    if (summaries.size > 500) summaries.clear();
+    summaries.set(id, v);
+    return v;
+  };
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", d.origin);
@@ -190,7 +208,7 @@ export function createWeb(d: WebDeps): Server {
     if (req.method === "GET" && path === "/api/overview") {
       const chat = sessionChat();
       if (chat === null) return json(res, 401, { error: "Sign in with your wallet from Telegram (/connect) to see your overview." });
-      return json(res, 200, await buildOverview(chat, { store: d.store, analyze: d.analyze, now }));
+      return json(res, 200, await buildOverview(chat, { store: d.store, analyze: d.analyze, memoSummary: summaryOf, now }));
     }
 
     if (req.method === "POST" && path === "/api/logout") {
@@ -202,7 +220,7 @@ export function createWeb(d: WebDeps): Server {
     if (req.method === "GET" && path === "/overview") {
       const chat = sessionChat();
       if (chat === null) return send(res, 200, appPage("connect", null));
-      const overview = await buildOverview(chat, { store: d.store, analyze: d.analyze, now });
+      const overview = await buildOverview(chat, { store: d.store, analyze: d.analyze, memoSummary: summaryOf, now });
       return send(res, 200, appPage(overview.settings.walletScan === "pending" ? "consent" : "ready", overview));
     }
 

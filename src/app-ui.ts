@@ -53,7 +53,7 @@ background:conic-gradient(from 0deg,#b9a6ff,#7aa2ff,#4ade80,#f5b544,#b9a6ff);ani
 .hold .sym{font:600 19px Inter,sans-serif}.hold .val{font:500 19px "JetBrains Mono",monospace;text-align:right}
 .hold .amt{font:14px "JetBrains Mono",monospace;color:var(--muted)}.hold .gain{font:500 14px "JetBrains Mono",monospace;text-align:right}
 .hold .foot{grid-column:2/4;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}
-.vchip{display:inline-flex;gap:10px;align-items:center;padding:6px 14px;border-radius:12px;font:600 14px Inter,sans-serif;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
+.vchip{white-space:nowrap;display:inline-flex;gap:10px;align-items:center;padding:6px 14px;border-radius:12px;font:600 14px Inter,sans-serif;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
 .vchip i{font-style:normal;padding-right:10px;border-right:1px solid color-mix(in srgb,var(--c) 50%,transparent)}
 .lnk{color:var(--violet);font:600 15px Inter,sans-serif;text-decoration:none;white-space:nowrap}.lnk.off{color:var(--dim);font-weight:500}
 .paid{font-size:13px;color:var(--muted)}
@@ -71,9 +71,29 @@ background:conic-gradient(from 0deg,#b9a6ff,#7aa2ff,#4ade80,#f5b544,#b9a6ff);ani
 .tabs a svg{width:22px;height:22px}.tabs a.on{color:var(--text);font-weight:600}.tabs a.on svg{color:var(--violet)}.tabs a.on span.pill{background:color-mix(in srgb,var(--violet) 18%,transparent)}
 .tabs span.pill{padding:4px 18px;border-radius:14px;display:grid}
 [data-tab][hidden]{display:none}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:0 -24px 18px;padding:0 24px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.fchip{flex:none;padding:10px 20px;border-radius:22px;border:1px solid rgba(255,255,255,.12);background:#0c0c0f;color:#d4d4d8;font:500 16px Inter,sans-serif;cursor:pointer}
+.fchip.on{background:#26262b;border-color:rgba(255,255,255,.22);color:var(--text)}
+.alert{padding:20px 22px;margin-bottom:14px}.alert[hidden]{display:none}
+.ah>div{min-width:0}.ah{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:14px;align-items:center}.ah .ic{grid-row:auto}
+.alert .sym{font:600 19px Inter,sans-serif}.alert .amt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:13.5px "JetBrains Mono",monospace;color:var(--muted);margin-top:2px}
+.alert .val{font:500 18px "JetBrains Mono",monospace;text-align:right}.alert .gain{font:500 14px "JetBrains Mono",monospace;text-align:right;margin-top:2px}
+.mid{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-top:16px}
+.spark{flex:0 1 180px;min-width:60px;height:40px}
+.why{margin:14px 0 0;font-size:16.5px;color:var(--text)}
+.af span{white-space:nowrap}.af{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid rgba(255,255,255,.07);margin-top:14px;padding-top:12px;font:12.5px "JetBrains Mono",monospace;color:var(--muted)}
+.funnel{padding:22px 24px;margin-bottom:18px}.funnel .top{font:500 13px "JetBrains Mono",monospace;letter-spacing:.1em;color:var(--muted);margin-bottom:14px}
+.fb{position:relative;height:24px;margin:8px 0;display:flex;align-items:center;justify-content:flex-end}
+.fb i{position:absolute;left:0;top:6px;height:12px;border-radius:6px;background:var(--violet)}.fb span{position:relative;font:14px "JetBrains Mono",monospace;color:#d4d4d8;background:transparent}
+.act{display:grid;grid-template-columns:36px 1fr auto;gap:14px;align-items:center;padding:14px 18px;margin-bottom:10px}
+.ic.sm{width:36px;height:36px;font-size:13px;grid-row:auto}
+.act .sym{font:600 17px Inter,sans-serif}.act .sym a{color:inherit;text-decoration:none}.act .sd{font-size:14.5px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.an{min-width:0}.ar{text-align:right}.ar b{display:block;font:600 15px Inter,sans-serif}.ar span{font:13px "JetBrains Mono",monospace;color:var(--muted)}
+.amb{color:var(--amber)}.vio{color:var(--violet)}.blu{color:var(--blue)}.m{color:var(--muted)}
+.tabs a{position:relative}.badge{position:absolute;top:2px;margin-left:22px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font:700 11px/18px Inter,sans-serif;text-align:center}
 @media (min-width:900px){.tabs{top:14px;bottom:auto;left:50%;right:auto;transform:translateX(-50%);border:1px solid rgba(255,255,255,.08);border-radius:22px;padding:6px;background:rgba(22,22,25,.9)}
 .tabs a{flex-direction:row;padding:8px 16px;max-width:none;gap:8px}.tabs a svg{width:18px;height:18px}.tabs span.pill{padding:0;background:none!important}.tabs a.on{background:color-mix(in srgb,var(--violet) 16%,transparent)}
-.ov{padding-bottom:60px;padding-top:56px;max-width:1040px}.hold-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}}`;
+.ov{padding-bottom:60px;padding-top:56px;max-width:1040px}.alerts,.acts{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}.alerts>.empty,.acts>.empty{grid-column:1/-1}.badge{top:-4px;margin-left:12px}.hold-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}}`;
 
 const ICONS: Record<string, string> = {
   alerts: `<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>`,
@@ -136,19 +156,73 @@ function portfolioTab(o: Overview) {
 <p class="note">${a.tokenCount} tokens · ${a.unpricedCount} without a price · balances from Solana, prices by CoinGecko</p>`;
 }
 
-function alertsTab(o: Overview) {
-  const rows = o.alerts.map((x) => `<div class="it"><span>${esc(x.symbol ?? x.mint.slice(0, 6))}<small>${esc(x.kind)}</small></span><span class="val">${ago(x.sentAt)}</span></div>`);
-  return `<h1>Alerts</h1><p class="sub">${o.telegram.connected ? "Also sent to your Telegram" : "Connect Telegram in Settings to get these as messages"}</p>
-<div class="card group">${rows.join("") || `<div class="it"><span class="m">No alerts yet.</span></div>`}</div>
-<div class="sec">Watching</div><div class="card group">${o.watchlist.map((w) => `<div class="it"><span>${esc(w.symbol ?? w.mint.slice(0, 6))}</span><span class="val">${esc(w.verdict ?? "not researched")}</span></div>`).join("") || `<div class="it"><span class="m">Nothing watched yet.</span></div>`}</div>`;
+const hhmm = (iso: string) => `<time data-t="${esc(iso)}">${esc(iso.slice(11, 16))}</time>`;
+const age = (iso: string | null) => {
+  if (!iso) return null;
+  const m = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  return m < 60 ? `${m}m old` : m < 2880 ? `${Math.round(m / 60)}h old` : `${Math.round(m / 1440)}d old`;
+};
+const DEX: Record<string, string> = { raydium: "Raydium", "raydium-clmm": "Raydium", orca: "Orca", meteora: "Meteora", "meteora-damm-v2": "Meteora", pumpswap: "PumpSwap", "pump-fun": "Pump" };
+const price = (n: number | null) => (n === null ? "–" : n >= 1 ? money(n) : `$${n.toPrecision(3).replace(/0+$/, "")}`);
+const SHORT: Record<string, string> = { "Strong early signals": "strong", "Worth watching": "watch", "Interesting but wait": "wait", "High risk": "risk" };
+
+function spark(values: number[], up: boolean) {
+  if (values.length < 2) return "";
+  const w = 120, h = 40, lo = Math.min(...values), hi = Math.max(...values), span = hi - lo || 1;
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * w, h - 3 - ((v - lo) / span) * (h - 6)]);
+  const line = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const c = up ? "var(--green)" : "var(--red)";
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,${h} ${line} ${w},${h}" fill="${c}" opacity=".18"/><polyline points="${line}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
+function alertsTab(o: Overview) {
+  const cards = o.feed.map((x, i) => {
+    const sym = x.symbol ?? x.mint.slice(0, 4);
+    const ic = `<div class="ic ${ICON_TONE[i % ICON_TONE.length]}">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>`;
+    if (x.kind === "drain")
+      return `<article class="card alert tint t-red" data-v="risk" data-at="${esc(x.at)}"><div class="ah">${ic}<div><div class="sym">${esc(sym)}</div><div class="amt">Watched token</div></div><div></div></div>
+<p class="why">Liquidity dropped sharply. Check before you trade.</p><div class="af"><span>Alert ${hhmm(x.at)}</span></div></article>`;
+    const m = x.memo;
+    const v = m?.verdict ?? null;
+    const tone = v ? TONE[v] : "t-grey";
+    const ch = m?.change24h ?? null;
+    const meta = [age(m?.poolCreatedAt ?? null), m?.dex ? (DEX[m.dex] ?? m.dex) : null].filter(Boolean).join(" · ");
+    return `<article class="card alert tint ${tone}" data-v="${v ? SHORT[v] : ""}" data-at="${esc(x.at)}">
+<div class="ah">${ic}<div><div class="sym">${esc(sym)}</div><div class="amt">${esc(meta)}</div></div>
+<div><div class="val">${price(m?.price ?? null)}</div>${ch !== null ? `<div class="gain ${ch >= 0 ? "up" : "dn"}">${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(1)}%</div>` : ""}</div></div>
+<div class="mid">${v ? `<span class="vchip ${tone}"><i>${RANK[v]}</i>${esc(v)}</span>` : "<span></span>"}${spark(m?.spark ?? [], (ch ?? 0) >= 0)}</div>
+${m?.why ? `<p class="why">${esc(m.why)}</p>` : ""}
+<div class="af"><span>${hhmm(x.at)}${m ? ` · ${m.sources} sources` : ""}</span>${x.memoId ? `<a class="lnk" href="/memo/${encodeURIComponent(x.memoId)}">Open memo ›</a>` : ""}</div></article>`;
+  });
+  const chips = [["all", "All"], ["strong", "Strong"], ["watch", "Watch"], ["wait", "Wait"], ["risk", "High risk"]]
+    .map(([k, l], i) => `<button type="button" class="fchip${i ? "" : " on"}" data-filter="${k}" aria-pressed="${i ? "false" : "true"}">${l}</button>`).join("");
+  return `<h1>Alerts</h1><p class="sub"><span id="newcount">${o.feed.length} in the last 7 days</span> · only gated memos</p>
+<div class="chips" role="group" aria-label="Filter by verdict">${chips}</div>
+<div class="alerts">${cards.join("") || `<div class="card empty">No alerts yet. Rook only alerts after a memo passes its checks, for the verdicts you choose in Settings.</div>`}
+<div class="card empty" id="nofilter" hidden>No alerts with this verdict.</div></div>`;
+}
+
+const STATE: Record<string, [string, string]> = {
+  alerted: ["Alerted", "up"], held: ["Held back", "amb"], researching: ["Researching", "vio"], failed: ["Failed", "dn"], dropped: ["Dropped", "m"],
+};
+const VCOL: Record<string, string> = { "Strong early signals": "up", "Worth watching": "blu", "Interesting but wait": "amb", "High risk": "dn" };
+
 function activityTab(o: Overview) {
-  const s = o.scout.last24h;
-  const stat = (k: string, v: string | number) => `<div class="it"><span>${k}</span><span class="val">${v}</span></div>`;
-  return `<h1>Activity</h1><p class="sub">What Rook did in the last 24 hours</p>
-<div class="card group">${stat("Tokens seen", s.tokensSeen)}${stat("Passed triage", s.passedTriage)}${stat("Researched", s.researched)}${stat("Approved · held back", `${s.approved} · ${s.heldBack}`)}</div>
-<div class="sec">Recent memos</div><div class="card group">${o.memos.slice(0, 10).map((m) => `<div class="it"><span>${m.memoId ? `<a class="lnk" href="/memo/${encodeURIComponent(m.memoId)}">${esc(m.symbol ?? m.mint.slice(0, 6))}</a>` : esc(m.symbol ?? m.mint.slice(0, 6))}<small>${esc(m.verdict ?? m.status)}${m.approved === false ? " · held back" : ""}</small></span><span class="val">${ago(m.startedAt)}</span></div>`).join("") || `<div class="it"><span class="m">No memos yet.</span></div>`}</div>`;
+  const h = o.scout.lastHour;
+  const seen = h.tokensSeen, researched = h.researchedAll, alerted = h.approved;
+  const bar = (n: number, label: string, op: number) =>
+    `<div class="fb"><i style="width:${seen ? Math.max(4, (n / seen) * 100) : 4}%;opacity:${op}"></i><span>${n.toLocaleString("en-US")} ${label}</span></div>`;
+  const rows = o.activity.map((r, i) => {
+    const sym = r.symbol ?? r.mint.slice(0, 4);
+    const [label, cls] = STATE[r.state];
+    const sub = r.state === "alerted" && r.verdict ? `<span class="${VCOL[r.verdict] ?? ""}">${esc(r.verdict)}</span>` : esc(r.detail);
+    const name = r.memoId ? `<a href="/memo/${encodeURIComponent(r.memoId)}">${esc(sym)}</a>` : esc(sym);
+    return `<div class="card act"><div class="ic sm ${ICON_TONE[i % ICON_TONE.length]}">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>
+<div class="an"><div class="sym">${name}</div><div class="sd">${sub}</div></div><div class="ar"><b class="${cls}">${label}</b><span>${hhmm(r.at)}</span></div></div>`;
+  });
+  return `<h1>Agent activity</h1><p class="sub">What Rook looked at in the last 24 hours</p>
+<div class="card lift funnel"><div class="top"><span>FUNNEL · LAST 60 MIN</span></div>${bar(seen, "Seen", 0.35)}${bar(researched, "Researched", 0.65)}${bar(alerted, "Alerted", 1)}</div>
+<div class="acts">${rows.join("") || `<div class="card empty">Nothing yet. Rook checks for new tokens every few minutes.</div>`}</div>`;
 }
 
 function settingsTab(o: Overview) {
@@ -240,6 +314,19 @@ const sf=$('settingsForm');if(sf)sf.addEventListener('submit',async(e)=>{e.preve
   btn.disabled=true;btn.textContent='Saving…';$('serr').hidden=true;
   try{await post('/api/settings',{verdicts,scan:f.has('scan'),watchHoldings:f.has('watchHoldings'),highRiskOnHeld:f.has('highRiskOnHeld')});btn.textContent='Saved ✓';setTimeout(()=>{location.hash='settings';location.reload();},600);}
   catch(err){btn.disabled=false;btn.textContent='Save changes';$('serr').hidden=false;$('serr').textContent=err.message;}});
+for(const t of document.querySelectorAll('time[data-t]')){const d=new Date(t.dataset.t);if(!isNaN(d))t.textContent=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false});}
+document.addEventListener('click',(e)=>{const c=e.target.closest&&e.target.closest('.fchip');if(!c)return;const k=c.dataset.filter;let shown=0;
+  for(const b of document.querySelectorAll('.fchip')){b.classList.toggle('on',b===c);b.setAttribute('aria-pressed',String(b===c));}
+  for(const a of document.querySelectorAll('.alert')){const on=k==='all'||a.dataset.v===k;a.hidden=!on;if(on)shown++;}
+  const nf=$('nofilter');if(nf)nf.hidden=shown>0||!document.querySelector('.alert');});
+(function(){const KEY='rook.alertsSeen';const seen=localStorage.getItem(KEY)||'';const cards=[...document.querySelectorAll('.alert[data-at]')];
+  const fresh=cards.filter((a)=>a.dataset.at>seen).length;const tab=document.querySelector('.tabs a[data-go="alerts"] .pill');
+  if(seen&&fresh&&tab){const b=document.createElement('span');b.className='badge';b.textContent=fresh;b.setAttribute('aria-label',fresh+' new');tab.appendChild(b);
+    const sinceT=new Date(seen);const nc=$('newcount');if(nc&&!isNaN(sinceT))nc.textContent=fresh+' new since '+sinceT.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false});}
+  const mark=()=>{const top=cards[0];localStorage.setItem(KEY,top?top.dataset.at:new Date().toISOString());const b=document.querySelector('.badge');if(b)b.remove();};
+  if(!seen)mark();addEventListener('hashchange',()=>{if(location.hash==='#alerts')mark();});if(location.hash==='#alerts')setTimeout(mark,1500);})();
+// Activity is live: refresh it every minute while it's open.
+setInterval(()=>{if(location.hash==='#activity'&&!document.hidden&&!document.body.classList.contains('blurred'))location.reload();},60000);
 let tries=0;(function wait(){if(providers().length||++tries>15)return initConnect();setTimeout(wait,100);})();
 `;
 

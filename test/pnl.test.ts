@@ -44,11 +44,39 @@ describe("portfolio screen", () => {
         holdings: [{ mint: "A", symbol: "BONKR", amount: 1.2e6, valueUsd: 600, verdict: "Strong early signals", cost: { status: "complete", costUsd: 400, pnlUsd: 200, pnlPct: 50 } }],
       } },
       memos: [{ mint: "A", symbol: "BONKR", memoId: "m1", approved: true, verdict: "Strong early signals", status: "done", startedAt: "2026-12-10T00:00:00Z" }], alerts: [], watchlist: [],
-      scout: { last24h: { tokensSeen: 1, passedTriage: 1, researched: 1, approved: 1, heldBack: 0 } },
+      scout: { last24h: { tokensSeen: 1, passedTriage: 1, researched: 1, approved: 1, heldBack: 0 }, lastHour: { tokensSeen: 1284, researchedAll: 41, approved: 3 } },
+      feed: [
+        { mint: "A", symbol: "BONKR", at: "2026-12-10T14:02:00Z", kind: "memo", memoId: "m1", memo: { verdict: "Strong early signals", why: "Deep liquidity, authorities revoked.", price: 0.000412, change24h: 18.4, spark: [1, 2, 3, 2, 4], poolCreatedAt: "2026-12-10T08:00:00Z", dex: "raydium", sources: 12 } },
+        { mint: "D", symbol: "WOOF", at: "2026-12-10T13:00:00Z", kind: "drain", memoId: null, memo: null },
+      ],
+      activity: [
+        { mint: "A", symbol: "BONKR", at: "2026-12-10T14:02:00Z", state: "alerted", detail: "Strong early signals", verdict: "Strong early signals", memoId: "m1" },
+        { mint: "Z", symbol: "ZAPP", at: "2026-12-10T13:55:00Z", state: "dropped", detail: "Liquidity < $20K", verdict: null, memoId: null },
+      ],
       settings: { verdicts: ["Strong early signals"], watchHoldings: false, highRiskOnHeld: true, walletScan: "allowed" },
       telegram: { connected: false },
     };
     const html = appPage("ready", o);
-    for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert"]) expect(html).toContain(t);
+    for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert", "Raydium", "+18.4%", "12 sources", "Open memo", "Deep liquidity", "Liquidity dropped", "1,284 Seen", "41 Researched", "3 Alerted", "Dropped", "Liquidity &lt; $20K", "<svg class=\"spark\""]) expect(html).toContain(t);
+  });
+});
+
+import { Store } from "../src/store.js";
+describe("agent activity feed", () => {
+  it("lists research outcomes and triage drops, newest first", () => {
+    const s = new Store(":memory:");
+    const t = (m: number) => new Date(Date.UTC(2026, 11, 10, 12, m)).toISOString();
+    s.recordDecision({ candidate: { mint: "DROP" } as any, trigger: null, passed: false, selected: false, score: 0, reasons: ["liquidity $3,000 < $15,000"] }, t(1));
+    const a = s.startRun("OK", "new_pool", t(2));
+    s.finishRun(a, t(3), { status: "done", verdict: "Worth watching", memoDir: "/m/OK-1", issues: 0, approved: true, gateReasons: [] });
+    const b = s.startRun("HELD", "new_pool", t(4));
+    s.finishRun(b, t(5), { status: "done", verdict: "Strong early signals", memoDir: "/m/HELD-1", issues: 2, approved: false, gateReasons: ["2 figures uncited"] });
+    const rows = s.activity(t(0));
+    expect(rows.map((r) => [r.mint, r.state, r.detail])).toEqual([
+      ["HELD", "held", "Gate: 2 figures uncited"],
+      ["OK", "alerted", "Worth watching"],
+      ["DROP", "dropped", "Liquidity $3,000 < $15,000"],
+    ]);
+    expect(rows[1].memoId).toBe("OK-1");
   });
 });

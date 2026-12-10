@@ -62,6 +62,27 @@ export interface ChatSettings {
   walletScan?: "pending" | "allowed" | "skipped";
 }
 
+/** Triage reasons in plain words for the activity screen. */
+export function dropReason(r: string | null): string {
+  if (!r) return "Failed triage";
+  if (/^too new/.test(r)) return "Too new to judge yet";
+  if (/^no traction/.test(r)) return "No real trading yet";
+  if (/^1h volume/.test(r)) return "Too little volume in the last hour";
+  if (/too old/.test(r)) return "Too old for the new-token feed";
+  if (/researched/.test(r)) return "Researched recently";
+  return r.charAt(0).toUpperCase() + r.slice(1);
+}
+
+export interface ActivityRow {
+  mint: string;
+  symbol: string | null;
+  at: string;
+  state: "alerted" | "held" | "researching" | "failed" | "dropped";
+  detail: string;
+  verdict: string | null;
+  memoId: string | null;
+}
+
 /** Web-only accounts get chat ids at or below this; Telegram ids never go this low. */
 export const WEB_ID_BASE = -9_000_000_000_000_000;
 
@@ -387,6 +408,47 @@ export class Store {
       .all(limit) as never;
   }
 
+  /** Approved memos since a time, newest first: the gated memos the Alerts screen shows. */
+  approvedRuns(sinceIso: string, limit = 30): { mint: string; symbol: string | null; started_at: string; verdict: string | null; memo_dir: string | null }[] {
+    return this.db
+      .prepare(
+        "SELECT r.mint, t.symbol, r.started_at, r.verdict, r.memo_dir FROM research_runs r LEFT JOIN tokens t ON t.mint = r.mint WHERE r.status = 'done' AND r.approved = 1 AND r.started_at >= ? ORDER BY r.started_at DESC LIMIT ?",
+      )
+      .all(sinceIso, limit) as never;
+  }
+
+  /** What the agent did, newest first: research runs (alerted, held back, researching, failed) and tokens dropped at triage. */
+  activity(sinceIso: string, limit = 30): ActivityRow[] {
+    const runs = this.db
+      .prepare(
+        "SELECT r.mint, t.symbol, r.started_at AS at, r.status, r.verdict, r.approved, r.gate_reasons, r.error, r.memo_dir FROM research_runs r LEFT JOIN tokens t ON t.mint = r.mint WHERE r.started_at >= ? ORDER BY r.started_at DESC LIMIT ?",
+      )
+      .all(sinceIso, limit) as { mint: string; symbol: string | null; at: string; status: string; verdict: string | null; approved: number | null; gate_reasons: string | null; error: string | null; memo_dir: string | null }[];
+    const first = (json: string | null) => {
+      try {
+        const v = JSON.parse(json ?? "[]");
+        return Array.isArray(v) && v.length ? String(v[0]) : null;
+      } catch {
+        return json;
+      }
+    };
+    const out: ActivityRow[] = runs.map((r) => {
+      const memoId = r.memo_dir ? r.memo_dir.split(/[\\/]/).pop()! : null;
+      if (r.status === "running") return { mint: r.mint, symbol: r.symbol, at: r.at, state: "researching", detail: "Researching…", verdict: null, memoId: null };
+      if (r.status === "failed") return { mint: r.mint, symbol: r.symbol, at: r.at, state: "failed", detail: r.error ? r.error.slice(0, 80) : "Research failed", verdict: null, memoId: null };
+      if (r.approved === 1) return { mint: r.mint, symbol: r.symbol, at: r.at, state: "alerted", detail: r.verdict ?? "Approved", verdict: r.verdict, memoId };
+      return { mint: r.mint, symbol: r.symbol, at: r.at, state: "held", detail: `Gate: ${first(r.gate_reasons) ?? "not approved"}`, verdict: r.verdict, memoId };
+    });
+    // Tokens dropped at triage: the latest decision per token, only if it never went on to research.
+    const drops = this.db
+      .prepare(
+        "SELECT d.mint, t.symbol, MAX(d.at) AS at, d.reasons FROM decisions d LEFT JOIN tokens t ON t.mint = d.mint WHERE d.at >= ? AND d.passed = 0 AND d.mint NOT IN (SELECT mint FROM research_runs WHERE started_at >= ?) GROUP BY d.mint ORDER BY at DESC LIMIT ?",
+      )
+      .all(sinceIso, sinceIso, Math.min(12, limit)) as { mint: string; symbol: string | null; at: string; reasons: string }[];
+    for (const d of drops) out.push({ mint: d.mint, symbol: d.symbol, at: d.at, state: "dropped", detail: dropReason(first(d.reasons)), verdict: null, memoId: null });
+    return out.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+  }
+
   /** What the scout did since a time: tokens seen, passed triage, researched, approved and held back. */
   scoutStats(sinceIso: string) {
     const one = (sql: string) => Number((this.db.prepare(sql).get(sinceIso) as { n: number }).n);
@@ -397,6 +459,7 @@ export class Store {
       approved: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'done' AND approved = 1"),
       heldBack: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'done' AND approved = 0"),
       failed: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'failed'"),
+      researchedAll: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ?"),
     };
   }
 

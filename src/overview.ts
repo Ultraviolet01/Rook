@@ -1,4 +1,5 @@
-import type { Store, ChatSettings, WatchRow } from "./store.js";
+import type { Store, ChatSettings, WatchRow, ActivityRow } from "./store.js";
+import type { MemoSummary } from "./ui.js";
 import type { WalletAnalytics } from "./wallet.js";
 
 /**
@@ -11,7 +12,11 @@ export interface Overview {
   watchlist: (WatchRow & { verdict: string | null })[];
   alerts: { mint: string; symbol: string | null; kind: string; sentAt: string }[];
   memos: { mint: string; symbol: string | null; verdict: string | null; approved: boolean | null; status: string; startedAt: string; trigger: string | null; memoId: string | null }[];
-  scout: { last24h: ReturnType<Store["scoutStats"]> };
+  scout: { last24h: ReturnType<Store["scoutStats"]>; lastHour: ReturnType<Store["scoutStats"]> };
+  /** Alerts screen: approved memos with a verdict this account alerts on (last 7 days), plus its liquidity-drain alerts. */
+  feed: { mint: string; symbol: string | null; at: string; kind: "memo" | "drain"; memoId: string | null; memo: MemoSummary | null }[];
+  /** Agent activity screen, last 24 hours. */
+  activity: ActivityRow[];
   settings: ChatSettings;
   /** Whether alerts can reach this account on Telegram. */
   telegram: { connected: boolean };
@@ -21,6 +26,8 @@ export interface OverviewDeps {
   store: Store;
   /** Analytics for a wallet; cached by the caller. */
   analyze?: (owner: string) => Promise<WalletAnalytics>;
+  /** Reads a memo's summary by id, for the alert cards. */
+  memoSummary?: (memoId: string) => MemoSummary | null;
   now?: () => number;
 }
 
@@ -52,10 +59,29 @@ export async function buildOverview(chatId: number, d: OverviewDeps): Promise<Ov
       trigger: r.trigger,
       memoId: r.memo_dir ? r.memo_dir.split(/[\\/]/).pop()! : null,
     })),
-    scout: { last24h: d.store.scoutStats(new Date(now - 86_400_000).toISOString()) },
+    scout: { last24h: d.store.scoutStats(new Date(now - 86_400_000).toISOString()), lastHour: d.store.scoutStats(new Date(now - 3_600_000).toISOString()) },
+    feed: alertFeed(chatId, d, now),
+    activity: d.store.activity(new Date(now - 86_400_000).toISOString(), 40),
     settings: d.store.settings(chatId),
     telegram: { connected: d.store.isTelegramChat(chatId) },
   };
+}
+
+function alertFeed(chatId: number, d: OverviewDeps, now: number): Overview["feed"] {
+  const settings = d.store.settings(chatId);
+  const id = (dir: string | null) => (dir ? dir.split(/[\\/]/).pop()! : null);
+  const memos = d.store
+    .approvedRuns(new Date(now - 7 * 86_400_000).toISOString(), 40)
+    .filter((r) => r.verdict && settings.verdicts.includes(r.verdict))
+    .map((r) => {
+      const memoId = id(r.memo_dir);
+      return { mint: r.mint, symbol: r.symbol, at: r.started_at, kind: "memo" as const, memoId, memo: memoId && d.memoSummary ? d.memoSummary(memoId) : null };
+    });
+  const drains = d.store
+    .recentAlerts(chatId)
+    .filter((a) => a.kind === "drain")
+    .map((a) => ({ mint: a.mint, symbol: a.symbol, at: a.sent_at, kind: "drain" as const, memoId: null, memo: null }));
+  return [...memos, ...drains].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30);
 }
 
 /** Small time-based cache so repeated page loads don't re-price a wallet every time. */
