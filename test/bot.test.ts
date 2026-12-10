@@ -98,6 +98,7 @@ describe("Bot commands", () => {
       await bot.handle({ update_id: 1, message: { message_id: 1, chat: { id: 77 }, text: t } });
       expect(api.sent).toHaveLength(1);
       expect(api.sent[0].html).toContain("Connect Telegram");
+      expect(api.sent[0].html).toContain("https://rook.test/overview");
       expect(api.sent[0].o?.keyboard?.flat()[0]).toMatchObject({ text: "Open Rook", url: "https://rook.test/overview" });
     }
     expect(store.chatIds()).toEqual([CHAT]);

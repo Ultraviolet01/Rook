@@ -304,6 +304,7 @@ Rook only reads your public balances. /unlink removes it.`);
       "Rook starts on the website:",
       "1. Connect your Solana wallet (you only sign a message, never a transaction).",
       "2. In <b>Settings</b>, tap <b>Connect Telegram</b>. It brings you back here, linked.",
+      ...(url ? ["", `👉 ${esc(url)}`] : []),
     ].join("\n");
     await this.d.api.send(chat, text, url ? { keyboard: [[{ text: "Open Rook", url }]] } : undefined);
   }
