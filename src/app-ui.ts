@@ -19,7 +19,7 @@ const CSS = `
 .wrow{display:flex;align-items:center;gap:14px;width:100%;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:inherit;font:500 16px Inter,sans-serif;cursor:pointer;text-align:left;transition:border-color .2s,background .2s,transform .15s}
 .wrow:hover{border-color:#b9a6ff;background:rgba(185,166,255,.08);transform:translateY(-1px)}.wrow:active{transform:scale(.99)}
 .wrow img,.wrow .wi{width:34px;height:34px;border-radius:10px;flex:none}.wrow .wi{display:grid;place-items:center;font-weight:700;color:#0b0b0e}
-.wrow .wn{flex:1}.wrow em{font:500 12px "JetBrains Mono",monospace;font-style:normal;color:var(--muted)}.wrow em.det{color:#7ee2a8}
+.wrow .wlogo{position:relative;width:34px;height:34px;flex:none}.wrow .wlogo img{position:absolute;inset:0;background:#fff;object-fit:contain}.wrow .wn{flex:1}.wrow em{font:500 12px "JetBrains Mono",monospace;font-style:normal;color:var(--muted)}.wrow em.det{color:#7ee2a8}
 .wback{background:none;border:0;color:var(--muted);font-size:26px;cursor:pointer;padding:0 6px 0 0;float:left;line-height:1.1}.wfoot{font-size:13px;margin-top:10px}.wfoot a{color:#b9a6ff}
 .wpill{position:relative}.wbtn{display:inline-flex;gap:8px;align-items:center;background:rgba(255,255,255,.04);border:1px solid var(--line,#2a2a33);color:inherit;border-radius:999px;padding:7px 14px;font-size:14px;cursor:pointer}.wbtn:hover{border-color:#b9a6ff}.wbtn span{font-size:10px;opacity:.6}
 .wmenu{position:fixed;z-index:200;box-shadow:0 18px 50px rgba(0,0,0,.5);min-width:240px;padding:14px;display:flex;flex-direction:column;gap:8px;background:#121218}.wfull{font-size:12px;word-break:break-all;color:var(--muted);margin-bottom:4px}
@@ -301,13 +301,13 @@ async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'content-
 const b64=(u8)=>btoa(String.fromCharCode(...u8));
 // Wallets: the well-known Solana wallets, plus any wallet that registers through the Wallet Standard.
 const KNOWN=[
-  {n:'Phantom',get:()=>window.phantom&&window.phantom.solana,url:'https://phantom.com/download',deep:(u)=>'https://phantom.app/ul/browse/'+encodeURIComponent(u)+'?ref='+encodeURIComponent(location.origin),c:'#ab9ff2'},
-  {n:'Solflare',get:()=>window.solflare,url:'https://solflare.com/download',deep:(u)=>'https://solflare.com/ul/v1/browse/'+encodeURIComponent(u)+'?ref='+encodeURIComponent(location.origin),c:'#fc7227'},
-  {n:'Backpack',get:()=>window.backpack,url:'https://backpack.app/download',c:'#e33e3f'},
-  {n:'Coinbase Wallet',get:()=>window.coinbaseSolana,url:'https://www.coinbase.com/wallet/downloads',deep:(u)=>'https://go.cb-w.com/dapp?cb_url='+encodeURIComponent(u),c:'#0052ff'},
-  {n:'Trust Wallet',get:()=>window.trustwallet&&window.trustwallet.solana,url:'https://trustwallet.com/download',deep:(u)=>'https://link.trustwallet.com/open_url?coin_id=501&url='+encodeURIComponent(u),c:'#3375bb'},
-  {n:'OKX Wallet',get:()=>window.okxwallet&&window.okxwallet.solana,url:'https://www.okx.com/web3',c:'#cccccc'},
-  {n:'Glow',get:()=>window.glowSolana,url:'https://glow.app',c:'#b26cf5'},
+  {n:'Phantom',d:'phantom.com',get:()=>window.phantom&&window.phantom.solana,url:'https://phantom.com/download',deep:(u)=>'https://phantom.app/ul/browse/'+encodeURIComponent(u)+'?ref='+encodeURIComponent(location.origin),c:'#ab9ff2'},
+  {n:'Solflare',d:'solflare.com',get:()=>window.solflare,url:'https://solflare.com/download',deep:(u)=>'https://solflare.com/ul/v1/browse/'+encodeURIComponent(u)+'?ref='+encodeURIComponent(location.origin),c:'#fc7227'},
+  {n:'Backpack',d:'backpack.app',get:()=>window.backpack,url:'https://backpack.app/download',c:'#e33e3f'},
+  {n:'Coinbase Wallet',d:'coinbase.com',get:()=>window.coinbaseSolana,url:'https://www.coinbase.com/wallet/downloads',deep:(u)=>'https://go.cb-w.com/dapp?cb_url='+encodeURIComponent(u),c:'#0052ff'},
+  {n:'Trust Wallet',d:'trustwallet.com',get:()=>window.trustwallet&&window.trustwallet.solana,url:'https://trustwallet.com/download',deep:(u)=>'https://link.trustwallet.com/open_url?coin_id=501&url='+encodeURIComponent(u),c:'#3375bb'},
+  {n:'OKX Wallet',d:'okx.com',get:()=>window.okxwallet&&window.okxwallet.solana,url:'https://www.okx.com/web3',c:'#cccccc'},
+  {n:'Glow',d:'glow.app',get:()=>window.glowSolana,url:'https://glow.app',c:'#b26cf5'},
 ];
 const std=[];
 function fromStandard(w){const f=w.features||{};if(!f['standard:connect']||!f['solana:signMessage'])return null;let acct=null;
@@ -323,7 +323,9 @@ const providers=()=>{const out=[],seen=new Set();
 function renderWallets(){const box=$('wallets');if(!box)return;const list=providers();
   list.sort((a,b)=>(b.p?1:0)-(a.p?1:0));box.innerHTML='';
   for(const w of list){const b=document.createElement('button');b.type='button';b.className='wrow';
-    const ic=w.icon?'<img src="'+w.icon.replace(/"/g,'')+'" alt="">':'<span class="wi" style="background:'+((w.k&&w.k.c)||'#b9a6ff')+'">'+w.n[0]+'</span>';
+    const letter='<span class="wi" style="background:'+((w.k&&w.k.c)||'#b9a6ff')+'">'+w.n[0]+'</span>';
+    const src=w.icon||(w.k&&w.k.d?'https://www.google.com/s2/favicons?sz=128&domain='+w.k.d:'');
+    const ic=src?'<span class="wlogo">'+letter+'<img src="'+src.replace(/"/g,'')+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()"></span>':letter;
     const tag=w.p?'<em class="det">Detected</em>':(mobile&&w.k&&w.k.deep)?'<em>Open app ›</em>':'<em>Install ›</em>';
     b.innerHTML=ic+'<span class="wn">'+w.n.replace(/[<>&]/g,'')+'</span>'+tag;
     b.onclick=()=>{if(w.p)return signIn(w.p);if(mobile&&w.k&&w.k.deep)return location.href=w.k.deep(location.href);window.open(w.k.url,'_blank','noopener');};
