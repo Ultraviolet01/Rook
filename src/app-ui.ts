@@ -66,11 +66,17 @@ background:conic-gradient(from 0deg,#b9a6ff,#7aa2ff,#4ade80,#f5b544,#b9a6ff);ani
 .save{width:100%;margin-top:26px;padding:18px;border-radius:28px;font-size:18px}
 .empty{padding:22px;color:var(--muted)}
 .sk{height:14px;border-radius:7px;background:#232328;margin:12px 0}
-.tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;justify-content:center;gap:6px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(14,14,17,.92);backdrop-filter:blur(12px);border-top:1px solid rgba(255,255,255,.07)}
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:13;display:flex;justify-content:center;gap:6px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(14,14,17,.92);backdrop-filter:blur(12px);border-top:1px solid rgba(255,255,255,.07)}
 .tabs a{flex:1;max-width:150px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;border-radius:16px;color:var(--muted);text-decoration:none;font:500 13px Inter,sans-serif}
 .tabs a svg{width:22px;height:22px}.tabs a.on{color:var(--text);font-weight:600}.tabs a.on svg{color:var(--violet)}.tabs a.on span.pill{background:color-mix(in srgb,var(--violet) 18%,transparent)}
 .tabs span.pill{padding:4px 18px;border-radius:14px;display:grid}
 [data-tab][hidden]{display:none}
+/* Portfolio: the header and total stay put; the holdings scroll under them. */
+body>.wrap:first-of-type{position:sticky;top:0;z-index:12;background:rgba(10,10,12,.94);box-shadow:0 0 0 100vmax rgba(10,10,12,.94);clip-path:inset(0 -100vmax);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.pin{position:sticky;top:84px;z-index:11;background:var(--bg);box-shadow:0 0 0 100vmax var(--bg);clip-path:inset(-100px -100vmax 0 -100vmax);margin:0 -24px;padding:0 24px 2px}
+.pin h1{margin-top:0}.pin .sec{margin:22px 0 10px}
+@media (max-width:899px){body>.wrap:first-of-type nav.top{height:64px}.pin{top:64px}.pin h1{font-size:40px}.pin .sub{margin-bottom:14px}
+.pin .total{padding:18px 20px}.pin .total .num{font-size:36px;margin:6px 0 10px}.pin .pnl{padding-top:10px}.pin .pnl b{font-size:19px}.pin .note{font-size:12px;margin-top:6px}}
 .chips{display:flex;gap:8px;overflow-x:auto;margin:0 -24px 18px;padding:0 24px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
 .fchip{flex:none;padding:10px 20px;border-radius:22px;border:1px solid rgba(255,255,255,.12);background:#0c0c0f;color:#d4d4d8;font:500 16px Inter,sans-serif;cursor:pointer}
 .fchip.on{background:#26262b;border-color:rgba(255,255,255,.22);color:var(--text)}
@@ -152,7 +158,7 @@ function portfolioTab(o: Overview) {
 <div><div class="sym">${esc(sym)}</div><div class="amt">${compact(h.amount)}</div></div><div><div class="val">${h.valueUsd === null ? "–" : money(h.valueUsd)}</div>${gain}</div>
 <div class="foot">${chip}${h.verdict ? paid : ""}${link}</div></div>`;
   });
-  return head + total + `<div class="sec">Holdings</div><div class="hold-grid">${rows.join("") || `<div class="card empty">Nothing priced in this wallet.</div>`}</div>
+  return `<div class="pin">${head}${total}<div class="sec">Holdings</div></div><div class="hold-grid">${rows.join("") || `<div class="card empty">Nothing priced in this wallet.</div>`}</div>
 <p class="note">${a.tokenCount} tokens · ${a.unpricedCount} without a price · balances from Solana, prices by CoinGecko</p>`;
 }
 
