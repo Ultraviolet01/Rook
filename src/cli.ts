@@ -22,6 +22,7 @@ Usage:
                            run the Telegram bot (needs TELEGRAM_BOT_TOKEN); also runs the
                            scout and sends approved memos to subscribed chats
 
+  anchor <dir>  anchor a memo already written (memo.md + evidence.json)
   --anchor   write the memo's SHA-256 to Solana (Memo program) and record the signature
   --out      output folder (default: memos/)
 `;
@@ -54,6 +55,18 @@ async function main(argv: string[]) {
     return;
   }
 
+  if (argv[0] === "anchor") {
+    // Anchor a memo that was already written: hash memo.md + evidence.json and record it with the Memo program.
+    const dir = argv[1];
+    if (!dir) throw new Error("rook anchor <memo dir>");
+    const hash = memoHash(readFileSync(join(dir, "memo.md"), "utf8"), readFileSync(join(dir, "evidence.json"), "utf8"));
+    const kp = await loadKeypair(cfg.anchorKeypairPath);
+    const sig = await anchorHash(hash, cfg.anchorRpc, kp);
+    writeFileSync(join(dir, "anchor.json"), JSON.stringify({ signature: sig, hash, rpc: cfg.anchorRpc, signer: kp.publicKey.toBase58() }, null, 2));
+    console.log(`Anchored ${hash}: ${explorerUrl(sig, cfg.anchorRpc)}`);
+    return;
+  }
+
   if (argv[0] === "verify") {
     const dir = argv[1];
     if (!dir) throw new Error("rook verify <memo dir>");
@@ -63,8 +76,13 @@ async function main(argv: string[]) {
     const anchorFile = join(dir, "anchor.json");
     if (!existsSync(anchorFile)) return void console.log(`hash ${hash}\nNo anchor.json: this memo was not anchored.`);
     const a = JSON.parse(readFileSync(anchorFile, "utf8")) as { signature: string; hash: string; rpc: string; signer?: string };
-    const ok = a.hash === hash && (await verifyAnchor(a.signature, hash, a.rpc, a.signer));
-    console.log(ok ? `VERIFIED: memo matches the hash anchored in ${explorerUrl(a.signature, a.rpc)}` : `MISMATCH: memo or evidence changed since it was anchored (local ${hash}).`);
+    const local = a.hash === hash;
+    const ok = local && (await verifyAnchor(a.signature, hash, a.rpc, a.signer));
+    console.log(
+      ok ? `VERIFIED: memo matches the hash anchored in ${explorerUrl(a.signature, a.rpc)}`
+      : !local ? `MISMATCH: memo or evidence changed since it was anchored (local ${hash}).`
+      : `MISMATCH: the files match anchor.json, but the transaction doesn't prove it (not finalized, failed, no Memo instruction with this hash, or not signed by ${a.signer ?? "any key"}).`,
+    );
     process.exitCode = ok ? 0 : 1;
     return;
   }

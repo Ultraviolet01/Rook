@@ -102,7 +102,12 @@ const PCT_CONCEPTS: Record<string, RegExp> = {
   "buy/sell split": /buy|sell/i,
   "transfer fee": /fee|bps/i,
   supply: /supply|locked|circulating|burn/i,
-  "price change": /change|_pct\b|\bath|\batl|high|low|price/i,
+  // A price change must come from a price field: "market_cap_change_pct_24h" or a volume change doesn't count.
+  "price change": /^(?!.*(?:market_?cap|mcap|fdv|volume|vol_|reserve|liquidity|holder|supply)).*(?:price|change|_pct\b|\bath|\batl|high|low|close|open)/i,
+  "market cap change": /market_?cap|mcap|fdv/i,
+  "volume change": /volume|vol_/i,
+  "liquidity ratio": /reserve|liquidity/i,
+  change: /change|_pct\b/i,
 };
 const PCT_WORDS: [string, RegExp][] = [
   ["holder concentration", /\bholders?\b|\bwallets?\s+hold\b|\bconcentration\b/gi],
@@ -110,19 +115,45 @@ const PCT_WORDS: [string, RegExp][] = [
   ["buy/sell split", /\b(?:buys?|sells?|buyers?|sellers?|buy[\s-]side|sell[\s-]side)\b/gi],
   ["transfer fee", /\b(?:transfer\s+)?fee\b/gi],
   ["supply", /\b(?:supply|circulating|locked|burned|burnt)\b/gi],
-  ["price change", /\b(?:price|change|up|down|fell|rose|gained|lost|dropped|declined|jumped|climbed)\b/gi],
+  ["liquidity ratio", /\b(?:liquidity|reserves?)\b/gi],
+  ["price change", /\b(?:price|change|(?<!\bmak(?:e|es|ing)\s|\bmade\s)up(?!\s+to\b)|down|fell|rose|gained|lost|dropped|declined|jumped|climbed)\b/gi],
 ];
 
+/**
+ * A change named by a verb ("fell 12%") is a price change unless the clause says what fell:
+ * "market cap fell 12%" and "volume rose 40%" need a market-cap or volume field.
+ */
+export function refinePct(concept: string | undefined, before: string, after: string): string | undefined {
+  if (concept !== "price change") return concept;
+  // The subject of this clause only: "24h volume $1,405; the top pool is up 58.91%" is not about volume.
+  const pre = before.split(/[,;:(\]]|\.\s|\band\b|\bwhile\b|\bbut\b/i).at(-1)!;
+  const post = after.split(/[,;(\[]|\.\s|\.$|\band\b|\bwhile\b|\bbut\b/i)[0];
+  for (const part of [pre, post]) {
+    if (/\bmarket\s*cap|\bmcap\b|\bfdv\b|fully[\s-]diluted/i.test(part)) return "market cap change";
+    if (/\bvolume\b/i.test(part)) return "volume change";
+    if (/\bprice\b/i.test(part)) return "price change";
+  }
+  // "up 58.91%" or "24h change -2.42%" without a subject: any change field can back it.
+  return "change";
+}
+
 /** The numbers in one evidence record. A calculate result is "derived"; its inputs keep the path they were read from. */
-export function evidenceFields(e: { tool: string; data: unknown }): { path: string; value: number; derived: boolean }[] {
+export interface CalcInfo { label: string; formula: string; inputs: { name: string; ref: string }[] }
+export interface EvField { path: string; value: number; derived: boolean; calc?: CalcInfo }
+export function evidenceFields(e: { tool: string; data: unknown }): EvField[] {
   if (e.tool === "calculate") {
-    const d = e.data as { result?: number; label?: string; inputs?: { ref?: string; value?: number }[] };
-    const out: { path: string; value: number; derived: boolean }[] = [];
+    const d = e.data as { result?: number; label?: string; formula?: string; inputs?: { name?: string; ref?: string; value?: number }[] };
+    const out: EvField[] = [];
     // The result's "path" is its label plus the fields it was computed from, so the field check can ask
     // what it measures: "liquidity / mcap %" from E5.reserve_usd and E2.market_cap_usd is a liquidity ratio, not a liquidity.
     // Records from before field references existed list only record ids ("E4"); refs is then empty.
     const refs = (d?.inputs ?? []).map((i) => (typeof i === "object" && i ? String(i.ref ?? "") : "")).filter(Boolean).join(" ");
-    if (typeof d?.result === "number") out.push({ path: `calc:${d.label ?? ""} [${refs}]`, value: d.result, derived: true });
+    const calc: CalcInfo = {
+      label: String(d?.label ?? ""),
+      formula: String(d?.formula ?? ""),
+      inputs: (d?.inputs ?? []).filter((i) => typeof i === "object" && i && i.ref).map((i) => ({ name: String(i.name ?? ""), ref: String(i.ref) })),
+    };
+    if (typeof d?.result === "number") out.push({ path: `calc:${d.label ?? ""} [${refs}]`, value: d.result, derived: true, calc });
     for (const i of d?.inputs ?? []) if (typeof i?.value === "number") out.push({ path: String(i.ref ?? "input"), value: i.value, derived: false });
     return out;
   }
@@ -130,7 +161,7 @@ export function evidenceFields(e: { tool: string; data: unknown }): { path: stri
 }
 
 const DOWN = /\b(?:down|fell|falls?|fallen|dropp(?:ed|ing)|declin(?:ed|ing)|lost|slid|sank|plunged|decreased?)\b/i;
-const UP = /\b(?:up|rose|rising|gain(?:ed)?|jump(?:ed)?|climb(?:ed)?|surg(?:ed)?|rall(?:ied|y)|increased?)\b/i;
+const UP = /\b(?:(?<!\bmak(?:e|es|ing)\s|\bmade\s)up(?!\s+to\b)|rose|rising|gain(?:ed)?|jump(?:ed)?|climb(?:ed)?|surg(?:ed)?|rall(?:ied|y)|increased?)\b/i;
 /** The direction a change figure claims: from its own sign, or a verb in the same clause ("fell 12%", "up 12%"). 0 when it doesn't say. */
 export function directionOf(f: Figure, before: string, after: string): -1 | 0 | 1 {
   if (f.value < 0) return -1;
@@ -148,15 +179,55 @@ const DOWN_LABEL = /^calc:[^\[]*\b(?:drop|drawdown|decline|fall|below|down|loss|
  * Whether a calculate result can back a figure labelled with this concept: its label must name the concept,
  * at least one input must be a field of that kind, and a ratio ("a / b", "%", "multiple") can't back a dollar amount.
  */
-export function calcMeans(path: string, re: RegExp, isDollar: boolean): boolean {
+export function calcMeans(path: string, re: RegExp, isDollar: boolean, concept = "", calc?: CalcInfo): boolean {
   const m = /^calc:(.*) \[(.*)\]$/.exec(path);
   if (!m) return false;
   const [, label, refs] = m;
-  // Inputs must include a field of that kind. Legacy records without field references are judged by label alone.
   const said = `${label} ${label.replace(/[\s-]+/g, "_")}`;
   if (!re.test(said) || (refs && !re.test(refs))) return false;
-  // A ratio or multiple can back "3.9%" or "39.2x", never a dollar amount.
-  return !isDollar || !/\s\/\s|%|\bratio\b|\bmultiple\b|\bper\b|\bshare\b|\bpct\b|\bpercent/i.test(label);
+  // A ratio or multiple can back "3.9%" or "39x", never a dollar amount.
+  if (isDollar && /\s\/\s|%|\bratio\b|\bmultiple\b|\bper\b|\bshare\b|\bpct\b|\bpercent/i.test(label)) return false;
+  // Records with field references: the formula must actually be the metric the label names.
+  if (calc && calc.inputs.length) return formulaFits(concept, calc);
+  return true;
+}
+
+/** Inputs the formula actually uses (a declared operand that never appears proves nothing). */
+function used(calc: CalcInfo) {
+  return calc.inputs.filter((i) => i.name && new RegExp(`\\b${i.name}\\b`).test(calc.formula));
+}
+
+const PRICE_REF = /price|close|open|high|low|\bath|\batl|\]\[\d+\]$/i;
+const LIQ_REF = /reserve|liquidity/i;
+const CAP_REF = /market_?cap|mcap|fdv/i;
+const ATH_REF = /\bath|all_?time_?high/i;
+
+/**
+ * The operands a derived metric needs. "liquidity / market cap %" needs a liquidity field and a market-cap field,
+ * divided; a price change needs two price observations; a drop from ATH needs the ATH and a price;
+ * a developer share needs the developer's balance and the supply. Every declared input must appear in the formula.
+ */
+export function formulaFits(concept: string, calc: CalcInfo): boolean {
+  const u = used(calc);
+  if (u.length !== calc.inputs.length) return false;
+  const has = (re: RegExp) => u.some((i) => re.test(i.ref));
+  const isRatio = /\//.test(calc.formula);
+  const label = calc.label;
+  const ratioLabel = /\s\/\s|%|\bratio\b|\bmultiple\b|\bper\b|\bshare\b|\bpct\b|\bpercent|\bof\b/i.test(label);
+  if (ratioLabel && (!isRatio || u.length < 2)) return false;
+  switch (concept) {
+    case "liquidity ratio":
+      return has(LIQ_REF) && (has(CAP_REF) || has(/volume/i));
+    case "price change":
+      if (ATH_REF.test(label) || /\bath\b/i.test(label)) return has(ATH_REF) && u.filter((i) => PRICE_REF.test(i.ref)).length >= 2;
+      return u.filter((i) => PRICE_REF.test(i.ref)).length >= 2;
+    case "market cap change":
+      return u.filter((i) => CAP_REF.test(i.ref)).length >= 2;
+    case "developer holdings":
+      return has(/developer|deployer|creator|dev_/i) && has(/supply/i);
+    default:
+      return true;
+  }
 }
 
 /**
@@ -246,11 +317,11 @@ export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingI
       // Field-level check: a figure labelled "liquidity" or "top 10 holders" must match a field of that kind,
       // not any number in the record. A calculate result is traceable to its named inputs, so it counts for any label;
       // its inputs keep the meaning of the field they were read from.
-      const concept = c?.concept;
+      const concept = f.isPercent && at >= 0 ? refinePct(c?.concept, line.slice(0, at), after) : c?.concept;
       if (!concept) continue;
       const re = (f.isPercent ? PCT_CONCEPTS : CONCEPTS)[concept];
       // Unlabelled rows (price history tuples like [time, price, volume]) can back any label.
-      const pool = fields.filter((x) => (x.derived ? calcMeans(x.path, re, f.text.includes("$")) : /\]\[\d+\]$/.test(x.path) || re.test(x.path)));
+      const pool = fields.filter((x) => (x.derived ? calcMeans(x.path, re, f.text.includes("$"), concept, x.calc) : /\]\[\d+\]$/.test(x.path) || re.test(x.path)));
       if (!matchesSigned(f, pool, dir)) issues.push({ line: i + 1, figure: f.text, reason: `matches a number in ${ids.join(", ")}, but not a ${concept} field` });
     }
   });

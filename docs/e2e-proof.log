@@ -1,0 +1,30 @@
+
+== 1. copy the memo Rook wrote and anchor it (memo.md + evidence.json -> sha256 -> Memo program -> anchor.json)
+Anchored f98e3a59d5ef22859075ad4a8285cc75274453fadc26297316ed0311fe7845f7: https://explorer.solana.com/tx/5kRhzVgREzEWDX4dNAbQ1dghranG9M53Rqh8LjeVJgR5BwTLdmWTYbsRUvYybH1tmYXR7e6aGWr92MDpJkNcNrQU?cluster=devnet
+anchor.json
+evidence.json
+memo.md
+{
+  "signature": "5kRhzVgREzEWDX4dNAbQ1dghranG9M53Rqh8LjeVJgR5BwTLdmWTYbsRUvYybH1tmYXR7e6aGWr92MDpJkNcNrQU",
+  "hash": "f98e3a59d5ef22859075ad4a8285cc75274453fadc26297316ed0311fe7845f7",
+  "rpc": "https://api.devnet.solana.com",
+  "signer": "7zuWY2U4tuPRdNgYm9YEcEd9tA4gDVdrRYhhU4LXvQJk"
+}waiting 30s for the transaction to finalize
+
+== 2. verify the untouched memo (expect VERIFIED)
+VERIFIED: memo matches the hash anchored in https://explorer.solana.com/tx/5kRhzVgREzEWDX4dNAbQ1dghranG9M53Rqh8LjeVJgR5BwTLdmWTYbsRUvYybH1tmYXR7e6aGWr92MDpJkNcNrQU?cluster=devnet
+
+== 3. edit one character of the memo (expect MISMATCH)
+MISMATCH: memo or evidence changed since it was anchored (local be03afb6cd93a54914d9ee4a973e2a83905ca57466abbacf02be334b63b0093c).
+
+== 4. edit the evidence (expect MISMATCH)
+MISMATCH: memo or evidence changed since it was anchored (local 89c7baafe15b79fd69cc755e0a412fb130d0e4512f4a298017d7e4104098eb42).
+
+== 5. point anchor.json at a different signer (expect MISMATCH)
+MISMATCH: memo or evidence changed since it was anchored (local f98e3a59d5ef22859075ad4a8285cc75274453fadc26297316ed0311fe7845f7).
+
+== 6. restored memo verifies again
+VERIFIED: memo matches the hash anchored in https://explorer.solana.com/tx/5kRhzVgREzEWDX4dNAbQ1dghranG9M53Rqh8LjeVJgR5BwTLdmWTYbsRUvYybH1tmYXR7e6aGWr92MDpJkNcNrQU?cluster=devnet
+
+PASS: end-to-end proof lifecycle (/tmp/tmp.jhICRQqw1o/QrrPFUEtVZ3AWRFxZNgkbMmvQoyjEjcwGzq5gHvZmXF-2026-12-11T04-02-35-268Z)
+

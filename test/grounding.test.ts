@@ -143,3 +143,60 @@ describe("signs, percentages and calculation inputs", () => {
     expect(checkGrounding("Price is up 50% from the high [E3].", l)[0].reason).toMatch(/sign/);
   });
 });
+
+describe("review round 4: change fields, liquidity ratios and formula operands", () => {
+  it("doesn't let a market-cap or volume change back a price claim", () => {
+    const l = new EvidenceLedger();
+    l.add("category", "u", { market_cap_change_pct_24h: -12.4, volume_change_pct_24h: -30.1 });
+    l.add("onchain_token_pools", "u", [{ price_change_pct_24h: "-12.4" }]);
+    expect(checkGrounding("Price fell 12.4% in 24h [E1].", l)[0].reason).toMatch(/price change/);
+    expect(checkGrounding("Price fell 12.4% in 24h [E2].", l)).toEqual([]);
+    expect(checkGrounding("Category market cap fell 12.4% [E1].", l)).toEqual([]);
+    expect(checkGrounding("Volume fell 30.1% [E1].", l)).toEqual([]);
+    expect(checkGrounding("Market cap fell 12.4% [E2].", l)[0].reason).toMatch(/market cap change/);
+    // A clause boundary ends the subject: this is the pool's change, not volume's.
+    const k = new EvidenceLedger();
+    k.add("onchain_token_pools", "u", [{ volume_usd_24h: "1405", price_change_pct_24h: "-12.4" }]);
+    expect(checkGrounding("24h volume $1,405; the top pool is down 12.4% [E1].", k)).toEqual([]);
+    // "make up" is not a direction.
+    expect(checkGrounding("Top 5 wallets make up 94.7% of buy volume [E1].", (() => { const k = new EvidenceLedger(); k.add("trades", "u", { top5_buy_share_pct: 94.7 }); return k; })())).toEqual([]);
+  });
+
+  const ratioLedger = (formula: string, inputs: { name: string; ref: string; value: number }[], label = "liquidity / mcap %", result = 4) => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token_pools", "u", [{ reserve_usd: "40000" }]);
+    l.add("onchain_token", "u", { market_cap_usd: "1000000" });
+    l.add("calculate", "c", { label, formula, inputs, result });
+    return l;
+  };
+  const liq = { name: "a", ref: "E1[0].reserve_usd", value: 40000 };
+  const cap = { name: "b", ref: "E2.market_cap_usd", value: 1000000 };
+
+  it("checks a liquidity-ratio claim against what the formula actually divides", () => {
+    expect(checkGrounding("Liquidity is 4% of market cap [E3].", ratioLedger("a / b * 100", [liq, cap]))).toEqual([]);
+    // Label says liquidity / mcap, but the formula never uses a market cap (40000 / 10000 = 4).
+    expect(checkGrounding("Liquidity is 4% of market cap [E3].", ratioLedger("a / 10000", [liq]))[0].reason).toMatch(/liquidity ratio/);
+    // A declared operand the formula ignores proves nothing.
+    expect(checkGrounding("Liquidity is 4% of market cap [E3].", ratioLedger("a / 10000", [liq, cap]))[0].reason).toMatch(/liquidity ratio/);
+    // Not a division at all.
+    expect(checkGrounding("Liquidity is 4% of market cap [E3].", ratioLedger("a - b", [liq, cap]))[0].reason).toMatch(/liquidity ratio/);
+  });
+
+  it("needs two price observations for a price change and the ATH for a drop from ATH", () => {
+    const l = new EvidenceLedger();
+    l.add("coingecko_coin", "u", { market_data: { current_price: 6, ath: 10, market_cap: 5 } });
+    l.add("calculate", "c", { label: "drop from ATH %", formula: "(b - a) / b * 100", inputs: [{ name: "a", ref: "E1.market_data.current_price", value: 6 }, { name: "b", ref: "E1.market_data.ath", value: 10 }], result: 40 });
+    l.add("calculate", "c", { label: "drop from ATH %", formula: "(b - a) / b * 100", inputs: [{ name: "a", ref: "E1.market_data.current_price", value: 6 }, { name: "b", ref: "E1.market_data.market_cap", value: 10 }], result: 40 });
+    expect(checkGrounding("Price is down 40% from its ATH [E2].", l)).toEqual([]);
+    expect(checkGrounding("Price is down 40% from its ATH [E3].", l)[0].reason).toMatch(/price change/);
+  });
+
+  it("needs the developer balance and the supply for a developer share", () => {
+    const l = new EvidenceLedger();
+    l.add("dev", "u", { developer_balance: 50, total_supply: 1000, holders: 5 });
+    l.add("calculate", "c", { label: "developer share %", formula: "a / b * 100", inputs: [{ name: "a", ref: "E1.developer_balance", value: 50 }, { name: "b", ref: "E1.total_supply", value: 1000 }], result: 5 });
+    l.add("calculate", "c", { label: "developer share %", formula: "a / b * 100", inputs: [{ name: "a", ref: "E1.holders", value: 5 }, { name: "b", ref: "E1.developer_balance", value: 100 }], result: 5 });
+    expect(checkGrounding("The developer holds 5.0% [E2].", l)).toEqual([]);
+    expect(checkGrounding("The developer holds 5.0% [E3].", l)[0].reason).toMatch(/developer/);
+  });
+});
