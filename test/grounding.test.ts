@@ -271,3 +271,19 @@ describe("live BONK run: sells as a share of sampled trades", () => {
     expect(checkGrounding("Sells were 167% of trades [E2].", ledger("(b / a) * 100", [sells, total], 166.67))[0].reason).toMatch(/isn.t the metric|buy\/sell/);
   });
 });
+
+describe("live BONK run: years from text and net trade balance", () => {
+  it("accepts a year that the cited description states, and no other", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token_info", "u", { description: "Bonk is a memecoin, launched on Christmas Day 2022 to revive Solana." });
+    expect(checkGrounding("Per the description, Bonk launched on Christmas Day 2022 [E1].", l)).toEqual([]);
+    expect(checkGrounding("Bonk launched in 2021 [E1].", l)[0].reason).toMatch(/not found/);
+  });
+  it("accepts (buys - sells) / (buys + sells) as a net trade balance", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token_pools", "u", [{ transactions_24h: { buys: 3776, sells: 4268 } }]);
+    l.add("calculate", "c", { label: "Net 24h trade balance (buys minus sells, % of trades)", formula: "(a - b) / (a + b) * 100",
+      inputs: [{ name: "a", ref: "E1[0].transactions_24h.buys", value: 3776 }, { name: "b", ref: "E1[0].transactions_24h.sells", value: 4268 }], result: -6.1164 });
+    expect(checkGrounding("3,776 buys and 4,268 sells [E1]; net balance -6.1% of trades [E2].", l)).toEqual([]);
+  });
+});

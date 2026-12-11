@@ -220,7 +220,9 @@ export function multipleFits(concept: string, calc: CalcInfo, claim = ""): boole
 /** A calculation checked against the metric its own label names, for figures whose sentence doesn't name one. */
 export function calcIsItsLabel(calc: CalcInfo, f: Figure): boolean {
   const words = f.isPercent ? PCT_WORDS : CONCEPT_WORDS;
-  const c = conceptOf(calc.label, "", words)?.concept ?? conceptOf("", calc.label, words)?.concept;
+  // Labels with brackets or commas ("Net balance (buys minus sells, % of trades)"): fall back to the whole label.
+  const c = conceptOf(calc.label, "", words)?.concept ?? conceptOf("", calc.label, words)?.concept
+    ?? conceptOf(calc.label.replace(/[,;:()\[\]]|\band\b/g, " "), "", words)?.concept;
   const multiple = !f.isPercent && !f.text.includes("$");
   if (c) {
     const concept = f.isPercent ? refinePct(c, calc.label, "") ?? c : c;
@@ -409,7 +411,9 @@ export function formulaFits(concept: string, calc: CalcInfo, claim = ""): boolea
       }
       if (u.length !== 2 || B.length !== 1 || S.length !== 1) return false;
       const [b, s] = [B[0].name, S[0].name];
-      return is(`${b} / (${b} + ${s}) * 100`) || is(`${s} / (${b} + ${s}) * 100`) || share(b, s) || share(s, b);
+      // Includes the net balance, (buys - sells) / (buys + sells), either way round.
+      return is(`${b} / (${b} + ${s}) * 100`) || is(`${s} / (${b} + ${s}) * 100`) || share(b, s) || share(s, b)
+        || is(`(${b} - ${s}) / (${b} + ${s}) * 100`) || is(`(${s} - ${b}) / (${b} + ${s}) * 100`);
     }
     case "supply": {
       // A part of the supply (circulating, locked, burned) as a share of the total or max supply.
@@ -521,6 +525,14 @@ export function numbersIn(data: unknown, acc: number[] = []): number[] {
   return acc;
 }
 
+/** A four-digit year written inside a string of the evidence (not a numeric field, which the normal check covers). */
+function yearInText(data: unknown, year: string): boolean {
+  if (typeof data === "string") return new RegExp(`(?<![\\d.,])${year}(?![\\d.,]\\d)`).test(data) && !/^-?\d+(\.\d+)?$/.test(data.trim());
+  if (Array.isArray(data)) return data.some((d) => yearInText(d, year));
+  if (data && typeof data === "object") return Object.values(data).some((d) => yearInText(d, year));
+  return false;
+}
+
 export function matches(fig: Figure, candidates: number[]): boolean {
   // A percent may be stored as a percent, a fraction, or basis points (Token-2022 fees: 100 = 1%).
   const variants = fig.isPercent ? [fig.value, fig.value / 100, fig.value * 100] : [fig.value];
@@ -565,6 +577,9 @@ export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingI
       const c = at >= 0 ? conceptOf(before, after, f.isPercent ? PCT_WORDS : CONCEPT_WORDS) : null;
       if (at >= 0) from = at + text.length + (c && c.fromAfter >= 0 ? c.fromAfter : 0);
       if (isRuleFigure(f)) continue;
+      // A year quoted from a cited text field ("launched on Christmas Day 2022" in the project description).
+      if (!f.isPercent && !f.text.includes("$") && Number.isInteger(f.value) && f.value >= 1990 && f.value <= 2100 && /^\d{4}$/.test(text)
+        && cited.some((e) => yearInText(e.data, text))) continue;
       const dir = at >= 0 ? directionOf(f, line.slice(0, at), after) : 0;
       if (!matchesSigned(f, fields, dir)) {
         const any = matches(f, fields.map((x) => x.value));
