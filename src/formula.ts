@@ -1,15 +1,15 @@
 /**
- * A restricted arithmetic parser for calculate formulas: numbers, operand names (a-h), + - * / and parentheses.
- * Used to check that a formula *is* a given metric, not just that its result happens to equal it.
+ * A restricted arithmetic language for calculate formulas: numbers, operand names (a-h), + - * / and parentheses,
+ * and an exact check that two formulas are the same function.
  */
 export type Node =
-  | { t: "num"; v: number }
+  | { t: "num"; v: string }
   | { t: "var"; name: string }
   | { t: "neg"; x: Node }
   | { t: "bin"; op: "+" | "-" | "*" | "/"; l: Node; r: Node };
 
 export function parseFormula(src: string): Node {
-  const toks = src.match(/\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_]\w*|[()+\-*/]|\S/g) ?? [];
+  const toks = src.match(/\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+|[A-Za-z_]\w*|[()+\-*/]|\S/g) ?? [];
   let i = 0;
   const peek = () => toks[i];
   const take = (s?: string) => {
@@ -31,7 +31,7 @@ export function parseFormula(src: string): Node {
   const atom = (): Node => {
     const t = take();
     if (t === "(") { const n = expr(); take(")"); return n; }
-    if (/^\d/.test(t)) return { t: "num", v: Number(t) };
+    if (/^\.?\d/.test(t)) return { t: "num", v: t };
     if (/^[A-Za-z_]\w*$/.test(t)) return { t: "var", name: t };
     throw new Error(`unexpected ${t} in formula`);
   };
@@ -42,7 +42,7 @@ export function parseFormula(src: string): Node {
 
 export function evaluate(n: Node, env: Record<string, number>): number {
   switch (n.t) {
-    case "num": return n.v;
+    case "num": return Number(n.v);
     case "var": { const v = env[n.name]; if (v === undefined) throw new Error(`unknown operand ${n.name}`); return v; }
     case "neg": return -evaluate(n.x, env);
     case "bin": {
@@ -52,24 +52,79 @@ export function evaluate(n: Node, env: Record<string, number>): number {
   }
 }
 
-/**
- * Whether `formula`, as a function of its operands, is the same function as `target`. Checked by evaluating both at
- * many random points (polynomial identity testing): a formula that only matches at the real inputs, such as
- * "a / b * 100 * 0 + 4", or one with swapped operands, differs almost everywhere else.
- */
-export function sameFunction(formula: string, names: string[], target: (env: Record<string, number>) => number, trials = 24): boolean {
-  let tree: Node;
-  try { tree = parseFormula(formula); } catch { return false; }
-  // Deterministic pseudo-random points so results are reproducible.
-  let seed = 0x9e3779b9;
-  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return 0.5 + (seed / 2 ** 32) * 99.5; };
-  for (let k = 0; k < trials; k++) {
-    const env: Record<string, number> = {};
-    for (const n of names) env[n] = rnd();
-    let a: number, b: number;
-    try { a = evaluate(tree, env); b = target(env); } catch { return false; }
-    if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
-    if (Math.abs(a - b) > 1e-9 * Math.max(1, Math.abs(b))) return false;
+// ---- Exact symbolic form: a formula becomes a ratio of two polynomials with exact rational coefficients. ----
+
+type Q = { n: bigint; d: bigint }; // rational, d > 0, reduced
+const gcd = (a: bigint, b: bigint): bigint => { a = a < 0n ? -a : a; b = b < 0n ? -b : b; while (b) [a, b] = [b, a % b]; return a || 1n; };
+const q = (n: bigint, d = 1n): Q => { if (d < 0n) { n = -n; d = -d; } const g = gcd(n, d); return { n: n / g, d: d / g }; };
+const qadd = (x: Q, y: Q) => q(x.n * y.d + y.n * x.d, x.d * y.d);
+const qmul = (x: Q, y: Q) => q(x.n * y.n, x.d * y.d);
+
+/** A decimal literal ("0.5", "1e2", "2.5E-3") as an exact rational. */
+function qparse(s: string): Q {
+  const m = /^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(s);
+  if (!m) throw new Error(`bad number ${s}`);
+  const frac = m[2] ?? "";
+  let n = BigInt((m[1] || "0") + frac), d = 10n ** BigInt(frac.length);
+  const e = Number(m[3] ?? 0);
+  if (Math.abs(e) > 30) throw new Error("exponent too large");
+  if (e > 0) n *= 10n ** BigInt(e); else d *= 10n ** BigInt(-e);
+  return q(n, d);
+}
+
+/** Polynomial: monomial key ("a*a*b", sorted operand names; "" for the constant) -> coefficient. */
+type Poly = Map<string, Q>;
+const pconst = (c: Q): Poly => (c.n === 0n ? new Map() : new Map([["", c]]));
+function padd(x: Poly, y: Poly, sign = 1n): Poly {
+  const out = new Map(x);
+  for (const [k, c] of y) {
+    const s = qadd(out.get(k) ?? q(0n), q(c.n * sign, c.d));
+    if (s.n === 0n) out.delete(k); else out.set(k, s);
   }
-  return true;
+  return out;
+}
+function pmul(x: Poly, y: Poly): Poly {
+  let out: Poly = new Map();
+  for (const [k1, c1] of x) for (const [k2, c2] of y) {
+    const key = [...(k1 ? k1.split("*") : []), ...(k2 ? k2.split("*") : [])].sort().join("*");
+    if (key.split("*").length > 12) throw new Error("formula too large");
+    out = padd(out, new Map([[key, qmul(c1, c2)]]));
+  }
+  return out;
+}
+const pzero = (x: Poly) => x.size === 0;
+
+/** num / den, both polynomials. */
+type RatFn = { num: Poly; den: Poly };
+function toRat(n: Node): RatFn {
+  switch (n.t) {
+    case "num": return { num: pconst(qparse(n.v)), den: pconst(q(1n)) };
+    case "var": return { num: new Map([[n.name, q(1n)]]), den: pconst(q(1n)) };
+    case "neg": { const x = toRat(n.x); return { num: padd(new Map(), x.num, -1n), den: x.den }; }
+    case "bin": {
+      const l = toRat(n.l), r = toRat(n.r);
+      if (n.op === "*") return { num: pmul(l.num, r.num), den: pmul(l.den, r.den) };
+      if (n.op === "/") {
+        if (pzero(r.num)) throw new Error("division by zero");
+        return { num: pmul(l.num, r.den), den: pmul(l.den, r.num) };
+      }
+      const s = n.op === "+" ? 1n : -1n;
+      return { num: padd(pmul(l.num, r.den), pmul(r.num, l.den), s), den: pmul(l.den, r.den) };
+    }
+  }
+}
+
+/**
+ * Whether two formulas are the same function of their operands, exactly: both are reduced to p/q with exact
+ * rational coefficients and compared by cross-multiplication (p1*q2 - p2*q1 must be the zero polynomial).
+ * "a / b * 100 * 0 + 4" is the constant 4, not a/b*100, at every input; "100 * a / b" is a/b*100 at every input.
+ * Not a sampling test: no choice of inputs can make an inequivalent formula pass.
+ */
+export function equivalent(formula: string, target: string): boolean {
+  try {
+    const x = toRat(parseFormula(formula)), y = toRat(parseFormula(target));
+    return pzero(padd(pmul(x.num, y.den), pmul(y.num, x.den), -1n));
+  } catch {
+    return false;
+  }
 }

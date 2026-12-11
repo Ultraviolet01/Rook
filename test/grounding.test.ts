@@ -75,7 +75,7 @@ describe("field-level grounding", () => {
   const l = () => {
     const x = new EvidenceLedger();
     x.add("onchain_token_pools", "u", [{ reserve_usd: "1396517.66", volume_usd_24h: "1037725.95", base_token_price_usd: "0.2009" }]);
-    x.add("coingecko_price_history", "u", { daily: [[1765000000, 0.21, 318347]] });
+    x.add("coingecko_price_history", "u", { prices_usd: [["2026-12-08", 0.21]], volumes_usd: [["2026-12-08", 318347]] });
     return x;
   };
   it("rejects a figure that only matches a different field", () => {
@@ -88,8 +88,12 @@ describe("field-level grounding", () => {
     expect(checkGrounding("- Liquidity $1.40M, 24h volume $1.04M, price $0.2009 [E1]", l())).toEqual([]);
     expect(checkGrounding("- $1.04M 24h volume at $0.2009 [E1]", l())).toEqual([]);
   });
-  it("lets unlabelled history rows and calculate results back any label", () => {
+  it("lets history cells back only the kind of their column (review round 8)", () => {
     expect(checkGrounding("- Daily volume was $318,347 on Dec 8 [E2]", l())).toEqual([]);
+    expect(checkGrounding("- Price was $0.21 on Dec 8 [E2]", l())).toEqual([]);
+    // A volume cell is not a price, and a price cell is not a volume.
+    expect(checkGrounding("- Price was $318,347 on Dec 8 [E2]", l())[0].reason).toMatch(/not a price field/);
+    expect(checkGrounding("- Volume was $0.21 on Dec 8 [E2]", l())[0].reason).toMatch(/not a volume field/);
   });
 });
 

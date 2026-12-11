@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EvidenceLedger } from "../src/evidence.js";
-import { evaluate, parseFormula, sameFunction } from "../src/formula.js";
+import { equivalent, evaluate, parseFormula } from "../src/formula.js";
 import { checkGrounding, chronology, orientation } from "../src/grounding.js";
 
 describe("restricted formula parser", () => {
@@ -13,12 +13,19 @@ describe("restricted formula parser", () => {
     for (const bad of ["a ** 2", "Math.max(a,b)", "a; b", "a / (b", "a b", "process.exit()"]) expect(() => parseFormula(bad)).toThrow();
   });
   it("tells a formula that is the metric from one that only matches at the real inputs", () => {
-    const ratio = (e: Record<string, number>) => (e.a / e.b) * 100;
-    expect(sameFunction("a / b * 100", ["a", "b"], ratio)).toBe(true);
-    expect(sameFunction("100 * a / b", ["a", "b"], ratio)).toBe(true);
-    expect(sameFunction("a / b * 100 * 0 + 4", ["a", "b"], ratio)).toBe(false); // the review's example
-    expect(sameFunction("b / a * 100", ["a", "b"], ratio)).toBe(false);
-    expect(sameFunction("a - b", ["a", "b"], ratio)).toBe(false);
+    const ratio = "a / b * 100";
+    expect(equivalent("a / b * 100", ratio)).toBe(true);
+    expect(equivalent("100 * a / b", ratio)).toBe(true);
+    expect(equivalent("(a * 2) / (b * 2) * 100", ratio)).toBe(true);
+    expect(equivalent("a / b * 100 * 0 + 4", ratio)).toBe(false); // the review's example
+    expect(equivalent("b / a * 100", ratio)).toBe(false);
+    expect(equivalent("a - b", ratio)).toBe(false);
+    expect(equivalent("(1 - (a / b)) * 100", "(b - a) / b * 100")).toBe(true);
+  });
+  it("is exact, not sampled: a formula built to agree at many points still fails", () => {
+    // Agrees with a/b*100 whenever (a-1)(a-2)...(a-6) = 0, and nowhere else.
+    expect(equivalent("a / b * 100 + (a - 1) * (a - 2) * (a - 3) * (a - 4) * (a - 5) * (a - 6) * 0.000001", "a / b * 100")).toBe(false);
+    expect(equivalent("a * 0 + b * 0 + 100", "a + b")).toBe(false);
   });
 });
 
@@ -65,5 +72,62 @@ describe("grounding with formula structure (review round 7)", () => {
     // Two prices whose order can't be told apart are not a verifiable change.
     const other = { name: "b", ref: "E2.price_usd_pool2", value: 8.125 };
     expect(checkGrounding("Price fell 26.2% [E3].", mk("price change %", "(a - b) / b * 100", [now, other], -26.15))).not.toEqual([]);
+  });
+});
+
+describe("every derived metric has a definition, and unknown ones fail closed (review round 8)", () => {
+  const led = (data: object, calc: object) => { const l = new EvidenceLedger(); l.add("src", "u", data); l.add("calculate", "c", calc); return l; };
+  it("holder concentration must sum the holder percentages (the review's a*0+b*0+100)", () => {
+    const data = { holders: [{ percentage: 30 }, { percentage: 20 }] };
+    const ins = [{ name: "a", ref: "E1.holders[0].percentage", value: 30 }, { name: "b", ref: "E1.holders[1].percentage", value: 20 }];
+    expect(checkGrounding("The top two holders own 50% [E2].", led(data, { label: "top 2 holder share %", formula: "a + b", inputs: ins, result: 50 }))).toEqual([]);
+    expect(checkGrounding("The top two holders own 100% [E2].", led(data, { label: "top 2 holder share %", formula: "a * 0 + b * 0 + 100", inputs: ins, result: 100 }))[0].reason).toMatch(/holder concentration/);
+  });
+  it("buy/sell split must be one side over both", () => {
+    const data = { buy_volume_usd: 60, sell_volume_usd: 40 };
+    const ins = [{ name: "a", ref: "E1.buy_volume_usd", value: 60 }, { name: "b", ref: "E1.sell_volume_usd", value: 40 }];
+    expect(checkGrounding("Buys were 60% of volume [E2].", led(data, { label: "buy share %", formula: "a / (a + b) * 100", inputs: ins, result: 60 }))).toEqual([]);
+    expect(checkGrounding("Buys were 60% of volume [E2].", led(data, { label: "buy share %", formula: "a / 100 * 100", inputs: ins.slice(0, 1), result: 60 }))[0].reason).toMatch(/buy\/sell/);
+  });
+  it("supply share must be the part over the total", () => {
+    const data = { circulating_supply: 400, max_supply: 1000 };
+    const ins = [{ name: "a", ref: "E1.circulating_supply", value: 400 }, { name: "b", ref: "E1.max_supply", value: 1000 }];
+    expect(checkGrounding("Circulating supply is 40% of the max [E2].", led(data, { label: "circulating supply %", formula: "a / b * 100", inputs: ins, result: 40 }))).toEqual([]);
+    expect(checkGrounding("Circulating supply is 250% of the max [E2].", led(data, { label: "circulating supply %", formula: "b / a * 100", inputs: ins, result: 250 }))[0].reason).toMatch(/supply/);
+  });
+  it("a transfer fee in percent must be basis points / 100", () => {
+    const data = { transfer_fee_bps: 150 };
+    const ins = [{ name: "a", ref: "E1.transfer_fee_bps", value: 150 }];
+    expect(checkGrounding("Every transfer pays a 1.5% transfer fee [E2].", led(data, { label: "transfer fee %", formula: "a / 100", inputs: ins, result: 1.5 }))).toEqual([]);
+    // A constant that ignores the 2% fee field it declares.
+    const two = [{ name: "a", ref: "E1.transfer_fee_bps", value: 200 }];
+    expect(checkGrounding("Every transfer pays a 1.5% transfer fee [E2].", led({ transfer_fee_bps: 200 }, { label: "transfer fee %", formula: "a / 100 * 0 + 1.5", inputs: two, result: 1.5 }))[0].reason).toMatch(/transfer fee/);
+  });
+  it("a volume change needs two volume cells, not price cells", () => {
+    const data = { rows: [["2026-12-11", 1, 2, 1, 2, 50], ["2026-12-10", 1, 2, 1, 4, 100]] };
+    const vol = [{ name: "a", ref: "E1.rows[0][5]", value: 50 }, { name: "b", ref: "E1.rows[1][5]", value: 100 }];
+    const px = [{ name: "a", ref: "E1.rows[0][4]", value: 2 }, { name: "b", ref: "E1.rows[1][4]", value: 4 }];
+    expect(checkGrounding("Volume fell 50% day on day [E2].", led(data, { label: "volume change %", formula: "(a - b) / b * 100", inputs: vol, result: -50 }))).toEqual([]);
+    expect(checkGrounding("Volume fell 50% day on day [E2].", led(data, { label: "volume change %", formula: "(a - b) / b * 100", inputs: px, result: -50 }))[0].reason).toMatch(/volume change/);
+  });
+  it("a calculation for a metric with no definition is not accepted", async () => {
+    const { formulaFits } = await import("../src/grounding.js");
+    expect(formulaFits("some new metric", { label: "x", formula: "a / b", inputs: [{ name: "a", ref: "E1.x" }, { name: "b", ref: "E1.y" }] })).toBe(false);
+  });
+});
+
+describe("figures whose sentence doesn't name the metric (review round 8)", () => {
+  const led = (calc: object) => { const l = new EvidenceLedger(); l.add("src", "u", { fdv_usd: 50, category: { market_cap_usd: 1000000 }, x: 3, y: 4 }); l.add("calculate", "c", calc); return l; };
+  const ins = [{ name: "a", ref: "E1.fdv_usd", value: 50 }, { name: "b", ref: "E1.category.market_cap_usd", value: 1000000 }];
+  it("accepts a named ratio only if it is exactly the ratio its label names", () => {
+    expect(checkGrounding("MOONCAT's is 0.005% of the category [E2].", led({ label: "FDV as % of the category market cap", formula: "(a / b) * 100", inputs: ins, result: 0.005 }))).toEqual([]);
+    // Same number, but the formula is a constant.
+    expect(checkGrounding("MOONCAT's is 0.005% of the category [E2].", led({ label: "FDV as % of the category market cap", formula: "a * 0 + b * 0 + 0.005", inputs: ins, result: 0.005 }))[0].reason).toMatch(/isn't the metric/);
+    // The label says FDV over market cap; the formula divides the other way round (and gives the same number here only by construction).
+    expect(checkGrounding("It is 20000 times the category [E2].", led({ label: "FDV as a multiple of the category market cap", formula: "b / a", inputs: ins, result: 20000 }))[0].reason).toMatch(/isn't the metric/);
+  });
+  it("rejects a calculation whose label names no known metric", () => {
+    const xs = [{ name: "a", ref: "E1.x", value: 3 }, { name: "b", ref: "E1.y", value: 4 }];
+    expect(checkGrounding("The ratio is 0.75 [E2].", led({ label: "something", formula: "a / b", inputs: xs, result: 0.75 }))[0].reason).toMatch(/isn't the metric/);
   });
 });

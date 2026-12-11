@@ -172,3 +172,48 @@ describe("alertBlockers agrees with the gate across every combination (review ro
     }
   });
 });
+
+describe("blocker policy: independent expected outcomes (review round 8)", () => {
+  // Each row states the expected result directly, not by comparing with the gate (which calls alertBlockers).
+  const mk = (o: { mint?: object | null; liq?: string | null; holders?: object | null }) => {
+    const l = new EvidenceLedger();
+    if (o.liq !== null) l.add("onchain_token", "u", { total_reserve_in_usd: o.liq ?? "250000" });
+    if (o.mint !== null) l.add("solana_mint_account", "rpc", { mintAuthority: null, freezeAuthority: null, decimals: 6, supply: 1, extensions: [], ...(o.mint ?? {}) });
+    if (o.holders !== null) l.add("onchain_top_holders", "u", o.holders ?? { holders: [{ percentage: "9" }] });
+    return l;
+  };
+  const cases: [string, Parameters<typeof mk>[0], string[]][] = [
+    ["clean token", {}, []],
+    ["mint authority live", { mint: { mintAuthority: "M1" } }, ["authority"]],
+    ["freeze authority live", { mint: { freezeAuthority: "F1" } }, ["authority"]],
+    ["transfer-fee authority live", { mint: { extensions: [{ extension: "transferFeeConfig", state: { transferFeeConfigAuthority: "T1", newerTransferFee: { transferFeeBasisPoints: 50 } } }] } }, ["authority"]],
+    ["permanent delegate", { mint: { extensions: [{ extension: "permanentDelegate", state: { delegate: "D1" } }] } }, ["extension"]],
+    ["transfer hook", { mint: { extensions: [{ extension: "transferHook", state: { programId: "H1" } }] } }, ["extension"]],
+    ["non-transferable", { mint: { extensions: [{ extension: "nonTransferable", state: {} }] } }, ["extension"]],
+    ["accounts frozen by default", { mint: { extensions: [{ extension: "defaultAccountState", state: { accountState: "frozen" } }] } }, ["extension"]],
+    ["pausable", { mint: { extensions: [{ extension: "pausableConfig", state: { authority: "P1" } }] } }, ["extension"]],
+    ["not checked on-chain", { mint: null }, ["unverified"]],
+    ["liquidity $10k", { liq: "10000" }, ["failed"]],
+    ["no liquidity data", { liq: null }, ["unknown"]],
+    ["no holder data", { holders: null }, ["unknown"]],
+    // Warnings stay warnings: they never block Worth watching.
+    ["top 10 hold 70% (warning)", { holders: { holders: [{ percentage: "40" }, { percentage: "30" }] } }, []],
+    ["fixed 0.5% fee, no authority (warning)", { mint: { extensions: [{ extension: "transferFeeConfig", state: { transferFeeConfigAuthority: null, newerTransferFee: { transferFeeBasisPoints: 50 } } }] } }, []],
+    ["mint live + delegate + thin liquidity", { mint: { mintAuthority: "M1", extensions: [{ extension: "permanentDelegate", state: { delegate: "D1" } }] }, liq: "10000" }, ["authority", "extension", "failed"]],
+  ];
+  for (const [name, o, kinds] of cases) {
+    it(name, () => {
+      const l = mk(o);
+      expect(alertBlockers(l).map((b) => b.kind)).toEqual(kinds);
+      const ww = checkVerdict("**Verdict:** Worth watching.", l);
+      expect(ww.length > 0).toBe(kinds.length > 0);
+      // Hard blockers never stop a cautious verdict (except an unverified mint, which the gate always requires).
+      expect(checkVerdict("**Verdict:** High risk.", l).length > 0).toBe(kinds.includes("unverified"));
+    });
+  }
+  it("warnings block Strong early signals but not Worth watching", () => {
+    const l = mk({ holders: { holders: [{ percentage: "40" }, { percentage: "30" }] } });
+    expect(checkVerdict("**Verdict:** Worth watching.", l)).toEqual([]);
+    expect(checkVerdict("**Verdict:** Strong early signals.", l).some((i) => /warnings/.test(i.reason))).toBe(true);
+  });
+});
