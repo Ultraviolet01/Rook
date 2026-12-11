@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { investigate } from "./agent.js";
+import { prescreen } from "./prescreen.js";
 import { anchorHash, loadKeypair, verifyAnchor } from "./anchor.js";
 import { Bot, COMMANDS, toCard, type MemoCard } from "./bot.js";
 import { CoinGecko } from "./coingecko.js";
@@ -140,6 +141,8 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         store,
         fetch: () => fetchCandidates(cg),
         log,
+        // Claude only runs on tokens that could become alerts; the rest wait for a user's Research tap.
+        prescreen: (c) => prescreen(c.mint, { cg, rpc }),
         research: async (c, d) => {
           const card = await research(researchPrompt(c, d), c.mint, undefined, false);
           const sent = await bot.broadcast(card);

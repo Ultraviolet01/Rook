@@ -146,7 +146,8 @@ Each cycle:
 
 1. **Watch.** Pulls `/onchain/networks/solana/new_pools` and `/onchain/networks/solana/trending_pools` (1h), and `/onchain/pools/megafilter` for older Solana pools (72h+, $15k+ liquidity, $20k+ 24h volume) sorted by 1h price gain, so an older token waking up is seen before it trends.
 2. **Triage (plain rules, no AI).** New launches need at least 30 minutes of age, $15k liquidity, 40 trades and 15 buyers in the last hour. A pool with no buyer count is not researched, because the buyer and wash-trading checks can't run on it. Older tokens also need real traction: on CoinGecko trending, or last hour's volume at least 3x the 24h hourly average, with $20k+ hourly volume. A token researched in the last 24h is skipped, and at most 6 tokens are researched per hour, highest score first; one of those slots goes to the best older token found by the rising-pools feed, if any passes. The thresholds are in `src/triage.ts`.
-3. **Research.** Selected tokens go through the same grounded research agent, told why the scout flagged them.
+3. **Safety pre-screen (no AI).** Before spending a Claude call, Rook runs the checks its verdict gate enforces with plain CoinGecko and Solana RPC calls: mint and freeze authority, transfer-fee authority, liquidity and holder concentration. If any fails or can't be verified, no memo could become an alert, so the token isn't researched automatically. It shows in Activity as "Not researched by AI" with the failed checks, and is re-checked after 6 hours. Anyone can still press Research to run the full AI research on demand (`src/prescreen.ts`).
+4. **Research.** Tokens that pass go through the same grounded research agent, told why the scout flagged them.
 
 Every sighting, triage decision (with its reasons) and research run is kept in SQLite at `data/rook.db` (set `ROOK_DB` to move it).
 

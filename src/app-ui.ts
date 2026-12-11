@@ -438,13 +438,17 @@ function trailBox(t: AgentTrail | undefined, sym: string) {
     else { head = "Held back"; why = "Rook researched it, but the memo failed Rook's own checks, so it wasn't sent to anyone:"; list = r.gateReasons.map((x) => `<li>${esc(x)}</li>`).join(""); }
     if (r.memoId && r.status === "done") list += `</ul><a class="btn ghost sm" style="margin-top:12px" href="/memo/${encodeURIComponent(r.memoId)}">${r.approved ? "Read the memo" : "Read the draft memo, failed figures marked"} ›</a><ul class="tl">`;
   } else if (d) {
-    if (d.passed && !d.selected) { head = "Queued, not researched"; why = "It passed every triage rule, but the hourly research budget was already used."; list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join(""); ok = true; }
+    if (d.passed && !d.selected && d.reasons.some((x) => x.startsWith("no AI research"))) {
+      head = "Not researched by AI"; why = "It passed triage, but a quick safety check shows it couldn't become an alert, so Rook didn't spend an AI research run on it. Press Research to run one anyway:";
+      list = d.reasons.filter((x) => !x.startsWith("no AI research")).map((x) => `<li>${esc(x.replace(/^safety check: /, ""))}</li>`).join("");
+    }
+    else if (d.passed && !d.selected) { head = "Queued, not researched"; why = "It passed every triage rule, but the hourly research budget was already used."; list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join(""); ok = true; }
     else if (d.passed) { head = "Picked for research"; ok = true; why = "It passed every triage rule:"; list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join(""); }
     else { head = "Dropped at triage"; why = `Rook looked at ${esc(sym)} and didn't research it. It didn't meet these rules:`; list = d.reasons.map((x) => `<li>${esc(dropReason(x))} <span class="m">(${esc(x)})</span></li>`).join(""); }
   }
   const tri = d ? `<div class="st">TRIAGE · ${hhmm(d.at)} · ${esc(TRIGGER[d.trigger ?? ""] ?? "Scan")} · score ${d.score}</div>` : "";
   return `<div class="card box trail"><h3>Agent's decision</h3><span class="vchip ${ok ? "t-green" : head === "Held back" || head.startsWith("Dropped") ? "t-grey" : "t-violet"}"><i>${ok ? "✓" : "–"}</i>${head}</span><p class="why">${why}</p>${list ? `<ul class="tl${ok ? " ok" : ""}">${list}</ul>` : ""}${tri}
-<p class="m" style="margin-top:10px;font-size:13px">Rook drops tokens that are too new, barely traded, thin on liquidity or look wash-traded, and only researches the rest. A memo is approved only if every figure matches its source.</p></div>`;
+<p class="m" style="margin-top:10px;font-size:13px">Rook drops tokens that are too new, barely traded, thin on liquidity or look wash-traded, and only researches the rest. Before any AI research it runs the on-chain safety checks, and only tokens that could become an alert get an automatic AI run. A memo is approved only if every figure matches its source.</p></div>`;
 }
 
 /** The wallet in the nav: tap it to disconnect. */

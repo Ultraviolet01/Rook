@@ -114,4 +114,28 @@ describe("runCycle", () => {
     expect(store.hoursSinceResearch(MINT_A, NOW)).toBeNull();
     store.close();
   });
+
+  it("runs Claude only on tokens that pass the safety pre-screen; the rest wait for on-demand research", async () => {
+    const store = new Store(":memory:");
+    let t = NOW;
+    const researched: string[] = [], screened: string[] = [];
+    const deps = {
+      store, now: () => t,
+      fetch: async () => ({ candidates: cands(), errors: [] }),
+      prescreen: async (c: { mint: string }) => { screened.push(c.mint); return c.mint === MINT_A ? { ok: true, reasons: [] } : { ok: false, reasons: ["mint authority is live"] }; },
+      research: async (c: { mint: string }) => { researched.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: "m", issues: 0 }; },
+    };
+    const r = await runCycle(deps);
+    expect(researched).toEqual([MINT_A]);
+    const c = r.decisions.find((x) => x.candidate.mint === MINT_C)!;
+    expect(c).toMatchObject({ passed: true, selected: false });
+    expect(c.reasons[0]).toBe("safety check: mint authority is live");
+    expect(store.trail(MINT_C).decision!.reasons.at(-1)).toMatch(/^no AI research/);
+    // An hour later it isn't re-screened (6h wait) and still isn't researched.
+    t += 3_600_000; screened.length = 0;
+    await runCycle(deps);
+    expect(screened).not.toContain(MINT_C);
+    expect(researched).toEqual([MINT_A]);
+    store.close();
+  });
 });

@@ -10,10 +10,20 @@ export interface CycleDeps {
   store: Store;
   fetch: () => Promise<{ candidates: Candidate[]; errors: string[] }>;
   research?: (c: Candidate, d: Decision) => Promise<ResearchOutcome>;
+  /**
+   * Safety checks without AI, run before research. When they show the token can't become an alert,
+   * Claude isn't called: the token waits for a user to press Research.
+   */
+  prescreen?: (c: Candidate) => Promise<{ ok: boolean; reasons: string[] }>;
   rules?: TriageRules;
   now?: () => number;
   log?: (line: string) => void;
 }
+
+/** Marks a token that passed triage but failed the pre-screen, so Claude wasn't run on it. */
+export const ON_DEMAND = "no AI research: it couldn't become an alert, press Research to run it anyway";
+
+const PRESCREEN_COOLDOWN_MS = 6 * 3_600_000;
 
 export interface ResearchOutcome {
   verdict: string | null;
@@ -44,6 +54,25 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
     hoursSinceResearch: (m) => d.store.hoursSinceResearch(m, now()),
     researchedLastHour: d.store.researchedSince(new Date(now() - 3_600_000).toISOString()),
   });
+  if (d.research && d.prescreen) {
+    for (const [i, dec] of decisions.entries()) {
+      if (!dec.selected) continue;
+      // Screened out recently: don't re-check every cycle (the chain state rarely changes that fast).
+      const prev = d.store.db.prepare("SELECT at FROM decisions WHERE mint = ? AND reasons LIKE ? ORDER BY at DESC LIMIT 1").get(dec.candidate.mint, `%${ON_DEMAND}%`) as { at: string } | undefined;
+      if (prev && now() - Date.parse(prev.at) < PRESCREEN_COOLDOWN_MS) {
+        decisions[i] = { ...dec, selected: false, reasons: [`safety check failed ${((now() - Date.parse(prev.at)) / 3_600_000).toFixed(1)}h ago`, ON_DEMAND] };
+        continue;
+      }
+      try {
+        const p = await d.prescreen(dec.candidate);
+        if (p.ok) continue;
+        decisions[i] = { ...dec, selected: false, reasons: [...p.reasons.map((r) => `safety check: ${r}`), ON_DEMAND] };
+        log(`  ${dec.candidate.symbol}: can't become an alert (${p.reasons.join("; ")}), left for on-demand research`);
+      } catch (e) {
+        decisions[i] = { ...dec, selected: false, reasons: [`safety check didn't run: ${(e as Error).message}`, ON_DEMAND] };
+      }
+    }
+  }
   for (const dec of decisions) d.store.recordDecision(dec, at);
   log(`scout: ${candidates.length} token(s) seen, ${decisions.filter((x) => x.selected).length} picked for research`);
 
