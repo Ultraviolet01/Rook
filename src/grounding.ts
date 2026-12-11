@@ -401,6 +401,12 @@ export function formulaFits(concept: string, calc: CalcInfo, claim = ""): boolea
     }
     case "buy/sell split": {
       const B = pick((r) => isBuy(r) && !isSell(r)), S = pick((r) => isSell(r) && !isBuy(r));
+      // Buys or sells as a share of all sampled trades from the same record: "180 of 300 trades were sells".
+      const T = pick((r) => !isBuy(r) && !isSell(r) && /\.(?:trades_sampled|total_trades|trade_count|trades)$/i.test(r));
+      if (u.length === 2 && T.length === 1 && B.length + S.length === 1) {
+        const side = (B[0] ?? S[0]);
+        if (side.ref.split(".")[0] === T[0].ref.split(".")[0]) return share(side.name, T[0].name);
+      }
       if (u.length !== 2 || B.length !== 1 || S.length !== 1) return false;
       const [b, s] = [B[0].name, S[0].name];
       return is(`${b} / (${b} + ${s}) * 100`) || is(`${s} / (${b} + ${s}) * 100`) || share(b, s) || share(s, b);

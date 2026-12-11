@@ -257,3 +257,17 @@ describe("live BONK run: labelled pool sums and moves from a high", () => {
     expect(checkGrounding("Last close is -50% from the 30-day high [E3].", ledger("Last close vs 30-day high %", "((a - b) / a) * 100", px, -50))[0].reason).toMatch(/isn.t the metric/);
   });
 });
+
+describe("live BONK run: sells as a share of sampled trades", () => {
+  const ledger = (formula: string, inputs: { name: string; ref: string; value: number }[], result: number) => {
+    const l = new EvidenceLedger();
+    l.add("onchain_pool_trades", "u", { sells: 180, buys: 120, trades_sampled: 300 });
+    l.add("calculate", "c", { label: "Sell trades as % of sampled trades", formula, inputs, result });
+    return l;
+  };
+  const sells = { name: "a", ref: "E1.sells", value: 180 }, total = { name: "b", ref: "E1.trades_sampled", value: 300 };
+  it("accepts sells over all sampled trades, not the reverse", () => {
+    expect(checkGrounding("Sells were 180 of 300 sampled trades, 60% [E1, E2].", ledger("(a / b) * 100", [sells, total], 60))).toEqual([]);
+    expect(checkGrounding("Sells were 167% of trades [E2].", ledger("(b / a) * 100", [sells, total], 166.67))[0].reason).toMatch(/isn.t the metric|buy\/sell/);
+  });
+});
