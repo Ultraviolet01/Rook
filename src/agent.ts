@@ -83,7 +83,10 @@ export async function investigate(target: string, cfg: Config, opts: RunOptions 
       model: cfg.model,
       max_tokens: 16000,
       thinking: { type: "adaptive" },
-      output_config: { effort: "high" },
+      // Medium (Haiku's default) thinks less per turn; the grounding check and repair pass still catch bad figures.
+      output_config: { effort: (process.env.ROOK_EFFORT as "low" | "medium" | "high" | undefined) ?? "medium" },
+      // Each turn resends the whole conversation: cache it so later turns read the prefix instead of reprocessing it.
+      cache_control: { type: "ephemeral" },
       ...fallback,
       system: SYSTEM,
       tools: toolDefinitions,
