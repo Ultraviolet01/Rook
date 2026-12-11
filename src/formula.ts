@@ -150,24 +150,48 @@ function toRat(n: Node): RatFn {
 export function equivalent(formula: string, target: string): boolean {
   budget = MAX_OPS;
   try {
-    const x = toRat(parseFormula(formula)), y = toRat(parseFormula(target));
+    const fx = parseFormula(formula), fy = parseFormula(target);
+    const x = toRat(fx), y = toRat(fy);
     if (!pzero(padd(pmul(x.num, y.den), pmul(y.num, x.den), -1n))) return false;
-    // Same algebra is not enough: the domains must match too. "a / a * b" equals b except where a = 0, where it is
-    // undefined. A formula may only divide by what the definition divides by, so it can't be undefined anywhere the
-    // definition is defined (and a dummy operand can't be cancelled in).
-    return sameDenVars(x.den, y.den);
+    // Same algebra is not enough: the domains must match too. "a / a * b" equals b except where a = 0, and
+    // "a / (b * c) * ((b + 1) / (b + 1))" equals a / (b * c) except where b = -1. Every factor the formula divides by
+    // (at any depth) must be a factor the definition divides by, so the formula is defined wherever the definition is.
+    const allowed = new Set(divisorFactors(fy));
+    return divisorFactors(fx).every((k) => allowed.has(k));
   } catch {
     return false;
   }
 }
 
-function vars(p: Poly): Set<string> {
-  const out = new Set<string>();
-  for (const k of p.keys()) for (const v of k ? k.split("*") : []) out.add(v);
+/**
+ * The factors a formula divides by, anywhere in it, as canonical polynomial keys. A divisor is split on
+ * multiplication and division (x / (y * z) divides by y and z; x / (y / z) is zero where y is, and divides by z),
+ * constants are dropped (they're never zero: a literal 0 divisor is refused earlier), and every other factor, such as
+ * a sum "b + 1", is one irreducible-for-our-purposes factor, normalised so "2 * b" and "b" or "b + c" and "c + b" match.
+ * Repeated factors collapse: b * b divides by b. A factor we can't split (an expanded product inside a sum) is kept whole,
+ * which can only make the check stricter.
+ */
+function divisorFactors(n: Node, out: string[] = []): string[] {
+  if (n.t === "neg") divisorFactors(n.x, out);
+  else if (n.t === "bin") {
+    divisorFactors(n.l, out);
+    divisorFactors(n.r, out);
+    if (n.op === "/") for (const f of factorsOf(n.r)) out.push(f);
+  }
   return out;
 }
-/** Every operand the formula divides by is one the definition divides by. */
-function sameDenVars(a: Poly, b: Poly) {
-  const x = vars(a), y = vars(b);
-  return [...x].every((v) => y.has(v));
+/** Where an expression is zero, as factors: a product is zero where any factor is; a quotient where its numerator is. */
+function factorsOf(n: Node): string[] {
+  if (n.t === "num") return [];
+  if (n.t === "neg") return factorsOf(n.x);
+  if (n.t === "bin" && n.op === "*") return [...factorsOf(n.l), ...factorsOf(n.r)];
+  if (n.t === "bin" && n.op === "/") return factorsOf(n.l);
+  const r = toRat(n);
+  return pzero(r.num) ? ["0"] : [canonical(r.num)];
+}
+/** A polynomial up to a constant multiple: scale so the first monomial (in key order) has coefficient 1. */
+function canonical(p: Poly): string {
+  const keys = [...p.keys()].sort();
+  const lead = p.get(keys[0])!;
+  return keys.map((k) => { const c = qmul(p.get(k)!, q(lead.d, lead.n)); return `${c.n}/${c.d}${k ? "*" + k : ""}`; }).join("+");
 }

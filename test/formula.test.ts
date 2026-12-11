@@ -176,3 +176,28 @@ describe("review round 10: resource limits and domains", () => {
     expect(r.content).toMatch(/finite/);
   });
 });
+
+describe("review round 11: denominator domains", () => {
+  it("rejects a formula that adds a divisor, even one that cancels", () => {
+    expect(equivalent("a / (b * c) * ((b + 1) / (b + 1))", "a / (b * c)")).toBe(false); // the review's case: undefined at b = -1
+    expect(equivalent("a / (b * c)", "a / (b * c)")).toBe(true);
+  });
+  it("handles repeated factors", () => {
+    expect(equivalent("a * b / (b * b)", "a / b")).toBe(true); // divides only by b, as the definition does
+    expect(equivalent("a / (b * b) * b", "a / b")).toBe(true);
+    expect(equivalent("a * c / (b * c)", "a / b")).toBe(false); // adds c
+  });
+  it("handles composite denominators", () => {
+    expect(equivalent("a / (a + b) * 100", "100 * a / (b + a)")).toBe(true); // same factor, other order
+    expect(equivalent("2 * a / (2 * a + 2 * b) * 100", "a / (a + b) * 100")).toBe(true); // scaled factor
+    expect(equivalent("a * (a - b) / ((a + b) * (a - b))", "a / (a + b)")).toBe(false); // adds (a - b)
+    expect(equivalent("a / ((a + b) * 1)", "a / (a + b)")).toBe(true);
+  });
+  it("handles nested divisions", () => {
+    expect(equivalent("a / (b / c)", "a * c / b")).toBe(false); // also undefined at c = 0, the definition isn't
+    expect(equivalent("a / (b / c)", "a / (b / c)")).toBe(true);
+    expect(equivalent("(1 - (a / b)) * 100", "(b - a) / b * 100")).toBe(true);
+    expect(equivalent("1 / (1 / a)", "a")).toBe(false); // undefined at a = 0
+    expect(equivalent("a / b / c", "a / (b * c)")).toBe(true); // same divisors b and c
+  });
+});
