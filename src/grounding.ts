@@ -138,7 +138,7 @@ export function refinePct(concept: string | undefined, before: string, after: st
 }
 
 /** The numbers in one evidence record. A calculate result is "derived"; its inputs keep the path they were read from. */
-export interface CalcInfo { label: string; formula: string; inputs: { name: string; ref: string }[] }
+export interface CalcInfo { label: string; formula: string; result?: number; inputs: { name: string; ref: string; value?: number }[] }
 export interface EvField { path: string; value: number; derived: boolean; calc?: CalcInfo }
 export function evidenceFields(e: { tool: string; data: unknown }): EvField[] {
   if (e.tool === "calculate") {
@@ -151,7 +151,8 @@ export function evidenceFields(e: { tool: string; data: unknown }): EvField[] {
     const calc: CalcInfo = {
       label: String(d?.label ?? ""),
       formula: String(d?.formula ?? ""),
-      inputs: (d?.inputs ?? []).filter((i) => typeof i === "object" && i && i.ref).map((i) => ({ name: String(i.name ?? ""), ref: String(i.ref) })),
+      result: typeof d?.result === "number" ? d.result : undefined,
+      inputs: (d?.inputs ?? []).filter((i) => typeof i === "object" && i && i.ref).map((i) => ({ name: String(i.name ?? ""), ref: String(i.ref), value: typeof i.value === "number" ? i.value : undefined })),
     };
     if (typeof d?.result === "number") out.push({ path: `calc:${d.label ?? ""} [${refs}]`, value: d.result, derived: true, calc });
     for (const i of d?.inputs ?? []) if (typeof i?.value === "number") out.push({ path: String(i.ref ?? "input"), value: i.value, derived: false });
@@ -215,16 +216,37 @@ export function formulaFits(concept: string, calc: CalcInfo): boolean {
   const label = calc.label;
   const ratioLabel = /\s\/\s|%|\bratio\b|\bmultiple\b|\bper\b|\bshare\b|\bpct\b|\bpercent|\bof\b/i.test(label);
   if (ratioLabel && (!isRatio || u.length < 2)) return false;
+  const r = calc.result;
+  const vals = (re: RegExp) => u.filter((i) => re.test(i.ref) && typeof i.value === "number");
+  // The checks below recompute the metric from its inputs and compare with the result, so operand order and the
+  // shape of the formula matter: liquidity / market cap, not the reverse; (new - old) / old, not new / old.
+  const close = (x: number) => r !== undefined && Number.isFinite(x) && Math.abs(r - x) <= Math.max(0.01, Math.abs(x) * 0.005);
+  const ratio = (n: number, dnm: number) => dnm !== 0 && (close((n / dnm) * 100) || close(n / dnm));
+  const change = (now: number, then: number) => then !== 0 && close(((now - then) / then) * 100);
+  const distinct = (xs: { ref: string }[]) => new Set(xs.map((x) => x.ref)).size === xs.length;
   switch (concept) {
-    case "liquidity ratio":
-      return has(LIQ_REF) && (has(CAP_REF) || has(/volume/i));
-    case "price change":
-      if (ATH_REF.test(label) || /\bath\b/i.test(label)) return has(ATH_REF) && u.filter((i) => PRICE_REF.test(i.ref)).length >= 2;
-      return u.filter((i) => PRICE_REF.test(i.ref)).length >= 2;
-    case "market cap change":
-      return u.filter((i) => CAP_REF.test(i.ref)).length >= 2;
-    case "developer holdings":
-      return has(/developer|deployer|creator|dev_/i) && has(/supply/i);
+    case "liquidity ratio": {
+      const L = vals(LIQ_REF), C = vals(CAP_REF).concat(vals(/volume/i));
+      return L.some((l) => C.some((c) => ratio(l.value!, c.value!)));
+    }
+    case "price change": {
+      const P = vals(PRICE_REF);
+      if (P.length < 2 || !distinct(P)) return false;
+      if (ATH_REF.test(label) || /\bath\b/i.test(label)) {
+        const A = P.filter((i) => ATH_REF.test(i.ref)), N = P.filter((i) => !ATH_REF.test(i.ref));
+        // Below the ATH: (price - ath) / ath, or its size (ath - price) / ath for a label that says "drop".
+        return A.some((a) => N.some((n) => change(n.value!, a.value!) || close(((a.value! - n.value!) / a.value!) * 100)));
+      }
+      return P.some((x) => P.some((y) => x !== y && (change(x.value!, y.value!) || (DOWN_LABEL.test(`calc:${label}`) && close(((y.value! - x.value!) / y.value!) * 100)))));
+    }
+    case "market cap change": {
+      const C = vals(CAP_REF);
+      return C.length >= 2 && distinct(C) && C.some((x) => C.some((y) => x !== y && change(x.value!, y.value!)));
+    }
+    case "developer holdings": {
+      const D = vals(/developer|deployer|creator|dev_/i), S = vals(/supply/i);
+      return D.some((d) => S.some((sp) => ratio(d.value!, sp.value!)));
+    }
     default:
       return true;
   }

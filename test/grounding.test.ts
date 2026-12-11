@@ -200,3 +200,28 @@ describe("review round 4: change fields, liquidity ratios and formula operands",
     expect(checkGrounding("The developer holds 5.0% [E3].", l)[0].reason).toMatch(/developer/);
   });
 });
+
+describe("formula structure: the result must be the metric, with operands in the right order", () => {
+  const liq = { name: "a", ref: "E1[0].reserve_usd", value: 40000 };
+  const cap = { name: "b", ref: "E2.market_cap_usd", value: 1000000 };
+  const mk = (formula: string, inputs: object[], result: number, label = "liquidity / mcap %") => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token_pools", "u", [{ reserve_usd: "40000" }]);
+    l.add("onchain_token", "u", { market_cap_usd: "1000000", price_usd: "6", price_24h_ago_usd: "8" });
+    l.add("calculate", "c", { label, formula, inputs, result });
+    return l;
+  };
+  it("rejects a reversed liquidity ratio", () => {
+    expect(checkGrounding("Liquidity is 4% of market cap [E3].", mk("a / b * 100", [liq, cap], 4))).toEqual([]);
+    expect(checkGrounding("Liquidity is 2500% of market cap [E3].", mk("b / a * 100", [liq, cap], 2500))[0].reason).toMatch(/liquidity ratio/);
+  });
+  it("needs (new - old) / old for a price change, from two different observations", () => {
+    const now = { name: "a", ref: "E2.price_usd", value: 6 }, then = { name: "b", ref: "E2.price_24h_ago_usd", value: 8 };
+    expect(checkGrounding("Price fell 25.0% in 24h [E3].", mk("(a - b) / b * 100", [now, then], -25, "24h price change %"))).toEqual([]);
+    // a / b * 100 = 75: two prices and a division, but not a change.
+    expect(checkGrounding("Price changed 75.0% in 24h [E3].", mk("a / b * 100", [now, then], 75, "24h price change %"))[0].reason).toMatch(/price change/);
+    // The same observation twice is not a change.
+    const dup = { name: "b", ref: "E2.price_usd", value: 6 };
+    expect(checkGrounding("Price changed 0.0% [E3].", mk("(a - b) / b * 100", [now, dup], 0, "24h price change %")).length).toBeGreaterThan(0);
+  });
+});

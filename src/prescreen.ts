@@ -1,31 +1,41 @@
 import { EvidenceLedger } from "./evidence.js";
 import { runTool, type ToolDeps } from "./tools.js";
-import { runChecks, type Check } from "./verdict.js";
+import { alertBlockers, runChecks, type Check } from "./verdict.js";
 
 /**
- * Pre-screen: the safety checks Rook's verdict gate enforces, run with plain API calls (CoinGecko + Solana RPC), no AI.
- * A token can only be sent as an alert with a positive verdict, and the gate refuses one while any of these checks
- * fails or can't be verified. So when this fails, a Claude research run could not produce an alert: skip it and
- * leave the token for the user to research on demand.
+ * Pre-screen: the conditions Rook's verdict gate uses to refuse a positive verdict (alertBlockers, the same
+ * function the gate calls), checked with plain CoinGecko + Solana RPC calls, no AI. A token is only sent as an
+ * alert with a positive verdict, so when one of these blocks it, a Claude research run could not produce an alert.
  */
 export interface Prescreen {
   ok: boolean;
   checks: Check[];
   /** Why it can't become an alert (empty when ok). */
   reasons: string[];
+  /**
+   * How soon to check again. A confirmed problem (live authority, thin liquidity, risky extension) is re-checked
+   * after hours; a check that couldn't run (a data source didn't answer) soon after.
+   */
+  retryMinutes: number;
 }
+
+export const RETRY_CONFIRMED_MIN = 6 * 60;
+export const RETRY_UNVERIFIED_MIN = 30;
 
 export async function prescreen(mint: string, deps: Omit<ToolDeps, "ledger">): Promise<Prescreen> {
   const ledger = new EvidenceLedger();
   const d: ToolDeps = { ...deps, ledger };
   const input = { address: mint };
   await Promise.all([runTool("solana_mint_account", input, d), runTool("onchain_token_pools", input, d), runTool("onchain_top_holders", input, d)]);
-  let checks = runChecks(ledger);
   // Same fallback the agent uses when CoinGecko has no holder list.
-  if (checks.find((c) => c.id === "holders")?.status === "unknown") {
-    await runTool("solana_largest_accounts", input, d);
-    checks = runChecks(ledger);
-  }
-  const blocking = checks.filter((c) => c.status === "fail" || c.status === "unknown");
-  return { ok: blocking.length === 0, checks, reasons: blocking.map((c) => c.detail) };
+  if (runChecks(ledger).find((c) => c.id === "holders")?.status === "unknown") await runTool("solana_largest_accounts", input, d);
+  const blockers = alertBlockers(ledger);
+  const confirmed = blockers.some((b) => b.kind === "authority" || b.kind === "extension" || b.kind === "failed");
+  return {
+    ok: blockers.length === 0,
+    checks: runChecks(ledger),
+    reasons: blockers.map((b) => (b.kind === "unknown" || b.kind === "unverified" ? `couldn't verify: ${b.detail}` : b.detail)),
+    // Fail closed either way (no automatic AI run), but don't sit on an unverifiable token for six hours.
+    retryMinutes: confirmed ? RETRY_CONFIRMED_MIN : RETRY_UNVERIFIED_MIN,
+  };
 }

@@ -122,7 +122,7 @@ describe("runCycle", () => {
     const deps = {
       store, now: () => t,
       fetch: async () => ({ candidates: cands(), errors: [] }),
-      prescreen: async (c: { mint: string }) => { screened.push(c.mint); return c.mint === MINT_A ? { ok: true, reasons: [] } : { ok: false, reasons: ["mint authority is live"] }; },
+      prescreen: async (c: { mint: string }) => { screened.push(c.mint); return c.mint === MINT_A ? { ok: true, reasons: [], retryMinutes: 0 } : { ok: false, reasons: ["mint authority is live"], retryMinutes: 360 }; },
       research: async (c: { mint: string }) => { researched.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: "m", issues: 0 }; },
     };
     const r = await runCycle(deps);
@@ -161,5 +161,27 @@ describe("runCycle", () => {
     expect(calls).toBe(1); // the second selected token isn't tried
     expect(r2.researched).toEqual([]);
     store.close(); store2.close();
+  });
+
+  it("retries a pre-screen that couldn't run within minutes, not hours", async () => {
+    const store = new Store(":memory:");
+    let t = NOW, down = true;
+    const screened: string[] = [], researched: string[] = [];
+    const deps = {
+      store, now: () => t,
+      fetch: async () => ({ candidates: cands(), errors: [] }),
+      prescreen: async (c: { mint: string }) => { screened.push(c.mint); if (down) throw new Error("RPC timeout"); return { ok: true, reasons: [], retryMinutes: 0 }; },
+      research: async (c: { mint: string }) => { researched.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: "m", issues: 0 }; },
+    };
+    await runCycle(deps);
+    expect(researched).toEqual([]);
+    expect(store.trail(MINT_A).decision!.reasons).toContain("re-check after 10 min");
+    t += 5 * 60_000; screened.length = 0;
+    await runCycle(deps); // still inside the 10-minute wait
+    expect(screened).toEqual([]);
+    t += 6 * 60_000; down = false;
+    await runCycle(deps); // the source is back: screened again and researched
+    expect(researched.sort()).toEqual([MINT_A, MINT_C].sort());
+    store.close();
   });
 });

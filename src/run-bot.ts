@@ -1,7 +1,6 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { investigate } from "./agent.js";
-import { prescreen } from "./prescreen.js";
 import { AiGuard } from "./ai-guard.js";
 import { anchorHash, loadKeypair, verifyAnchor } from "./anchor.js";
 import { Bot, COMMANDS, toCard, type MemoCard } from "./bot.js";
@@ -14,7 +13,7 @@ import { createWeb } from "./web.js";
 import { cached } from "./overview.js";
 import { analyzeWallet } from "./wallet.js";
 import { costBasis, summarize } from "./pnl.js";
-import { runCycle, researchPrompt } from "./scout.js";
+import { autoResearchGuards, runCycle, researchPrompt } from "./scout.js";
 import { Store } from "./store.js";
 import { TelegramClient, TelegramError } from "./telegram.js";
 
@@ -57,8 +56,17 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
 
   // If Claude can't serve requests (no credit, bad key, overload), AI research pauses; nothing else stops.
   const ai = new AiGuard(Date.now, log);
-  process.on("unhandledRejection", (e) => log(`unhandled: ${(e as Error)?.message ?? e}`));
-  process.on("uncaughtException", (e) => log(`uncaught: ${e.message}`));
+  // Operational errors (Claude, CoinGecko, RPC, Telegram) are handled where they happen. Anything that still
+  // escapes is a bug: the process may be in a bad state, so log it, close the database cleanly and exit with an
+  // error. The platform restarts the app (Fly restart policy "always"); state lives in SQLite, so it resumes.
+  const fatal = (what: string) => (e: unknown) => {
+    log(`fatal ${what}: ${(e as Error)?.stack ?? e}; shutting down for a clean restart`);
+    stop = true;
+    try { store.close(); } catch {}
+    setTimeout(() => process.exit(1), 200).unref();
+  };
+  process.on("uncaughtException", fatal("uncaught exception"));
+  process.on("unhandledRejection", fatal("unhandled rejection"));
 
   const research = async (prompt: string, mint: string, onStep?: (s: string) => void, record = true, trigger = "check"): Promise<MemoCard> => {
     // Scout runs are recorded by runCycle; /check runs are recorded here.
@@ -148,8 +156,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         fetch: () => fetchCandidates(cg),
         log,
         // Claude only runs on tokens that could become alerts; the rest wait for a user's Research tap.
-        prescreen: (c) => prescreen(c.mint, { cg, rpc }),
-        aiPaused: () => ai.paused?.message ?? null,
+        ...autoResearchGuards(cg, rpc, ai),
         research: async (c, d) => {
           const card = await research(researchPrompt(c, d), c.mint, undefined, false);
           const sent = await bot.broadcast(card);

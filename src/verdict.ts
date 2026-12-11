@@ -113,32 +113,48 @@ export function summarizeChecks(checks: Check[]): string {
   return parts.join(" · ");
 }
 
+/**
+ * What stops a token from getting a positive verdict (and so from being sent as an alert), from evidence alone.
+ * The single definition used by both the verdict gate and the scout's pre-screen, so they can't drift apart.
+ */
+export interface Blocker { kind: "unverified" | "authority" | "extension" | "failed" | "unknown"; detail: string }
+export function alertBlockers(ledger: EvidenceLedger): Blocker[] {
+  const f = securityFacts(ledger);
+  const out: Blocker[] = [];
+  if (!f.verifiedOnChain) out.push({ kind: "unverified", detail: "authorities were not verified with solana_mint_account" });
+  if (f.mintAuthorityLive || f.freezeAuthorityLive || f.transferFeeAuthorityLive) {
+    const which = f.mintAuthorityLive ? "mint" : f.freezeAuthorityLive ? "freeze" : "transfer-fee";
+    out.push({ kind: "authority", detail: `the ${which} authority is live` });
+  }
+  if (f.riskyExtensions.length) out.push({ kind: "extension", detail: `risky Token-2022 extensions (${f.riskyExtensions.join("; ")})` });
+  const checks = runChecks(ledger);
+  const auth = ["mint", "freeze", "transfer_fee"];
+  // Authorities are reported above (live) or as "unverified"; don't repeat them.
+  const failed = checks.filter((c) => c.status === "fail" && !auth.includes(c.id));
+  if (failed.length) out.push({ kind: "failed", detail: failed.map((c) => c.detail).join(", ") });
+  const unknown = checks.filter((c) => c.status === "unknown" && !(auth.includes(c.id) && !f.verifiedOnChain));
+  if (unknown.length) out.push({ kind: "unknown", detail: unknown.map((c) => c.detail).join(", ") });
+  return out;
+}
+
 /** Verdict rules: problems the agent can still fix in its repair pass. */
 export function checkVerdict(memo: string, ledger: EvidenceLedger): GroundingIssue[] {
   const v = parseVerdict(memo);
   if (!v) return [{ line: 0, reason: `verdict must start with one of: ${VERDICTS.join(", ")}` }];
   const f = securityFacts(ledger);
   const issues: GroundingIssue[] = [];
-  if (!f.verifiedOnChain) issues.push({ line: 0, reason: "authorities were not verified with solana_mint_account" });
-  if ((f.mintAuthorityLive || f.freezeAuthorityLive || f.transferFeeAuthorityLive) && (v === "Strong early signals" || v === "Worth watching")) {
-    const which = f.mintAuthorityLive ? "mint" : f.freezeAuthorityLive ? "freeze" : "transfer-fee";
-    issues.push({ line: 0, reason: `"${v}" is not allowed while the ${which} authority is live; use "Interesting but wait" or "High risk"` });
+  const positive = v === "Strong early signals" || v === "Worth watching";
+  for (const b of alertBlockers(ledger)) {
+    if (b.kind === "unverified") issues.push({ line: 0, reason: b.detail });
+    else if (!positive) continue;
+    else if (b.kind === "authority") issues.push({ line: 0, reason: `"${v}" is not allowed while ${b.detail}; use "Interesting but wait" or "High risk"` });
+    else if (b.kind === "extension") issues.push({ line: 0, reason: `"${v}" is not allowed with ${b.detail}; use "Interesting but wait" or "High risk"` });
+    else if (b.kind === "failed") issues.push({ line: 0, reason: `"${v}" is not allowed while a safety check fails (${b.detail}); use "Interesting but wait" or "High risk"` });
+    else issues.push({ line: 0, reason: `"${v}" is not allowed while checks are unverified (${b.detail}); fetch the data or use "Interesting but wait"` });
   }
-  if (f.riskyExtensions.length && (v === "Strong early signals" || v === "Worth watching")) {
-    issues.push({ line: 0, reason: `"${v}" is not allowed with risky Token-2022 extensions (${f.riskyExtensions.join("; ")}); use "Interesting but wait" or "High risk"` });
-  }
-  const checks = runChecks(ledger);
-  const failed = checks.filter((c) => c.status === "fail");
-  if (failed.length && (v === "Strong early signals" || v === "Worth watching")) {
-    issues.push({ line: 0, reason: `"${v}" is not allowed while a safety check fails (${failed.map((c) => c.detail).join(", ")}); use "Interesting but wait" or "High risk"` });
-  }
-  const warned = checks.filter((c) => c.status === "warn");
+  const warned = runChecks(ledger).filter((c) => c.status === "warn");
   if (warned.length && v === "Strong early signals") {
     issues.push({ line: 0, reason: `"Strong early signals" is not allowed with warnings (${warned.map((c) => c.detail).join(", ")}); use "Worth watching" or lower` });
-  }
-  const unknown = checks.filter((c) => c.status === "unknown");
-  if (unknown.length && (v === "Strong early signals" || v === "Worth watching")) {
-    issues.push({ line: 0, reason: `"${v}" is not allowed while checks are unverified (${unknown.map((c) => c.detail).join(", ")}); fetch the data or use "Interesting but wait"` });
   }
   if (v === "Strong early signals" && (f.liquidityUsd === null || f.liquidityUsd < MIN_LIQUIDITY_FOR_STRONG)) {
     issues.push({ line: 0, reason: `"Strong early signals" needs verified liquidity of at least $${MIN_LIQUIDITY_FOR_STRONG.toLocaleString("en-US")}` });

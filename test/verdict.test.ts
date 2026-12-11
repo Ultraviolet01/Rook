@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EvidenceLedger } from "../src/evidence.js";
 import { computeSignals, type Candle } from "../src/signals.js";
-import { checkVerdict, gate, parseVerdict, runChecks, summarizeChecks } from "../src/verdict.js";
+import { alertBlockers, checkVerdict, gate, parseVerdict, runChecks, summarizeChecks } from "../src/verdict.js";
 
 function ledger(mint: { mintAuthority: string | null; freezeAuthority: string | null } | null, reserve = "250000", holders = true) {
   const l = new EvidenceLedger();
@@ -106,5 +106,21 @@ describe("holder fallback from Solana token accounts", () => {
     expect(h1).toMatchObject({ status: "warn" }); expect(h1.detail).toMatch(/accounts, not wallets/);
     const lo = new EvidenceLedger(); lo.add("solana_largest_accounts", "rpc", { top10PctOfSupply: 12.3 });
     expect(runChecks(lo).find((c) => c.id === "holders")).toMatchObject({ status: "unknown" });
+  });
+});
+
+describe("alertBlockers: one definition for the gate and the pre-screen", () => {
+  it("blocks risky Token-2022 extensions, which runChecks alone doesn't report", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token", "u", { total_reserve_in_usd: "250000" });
+    l.add("solana_mint_account", "rpc", { mintAuthority: null, freezeAuthority: null, decimals: 6, supply: 1, extensions: [{ extension: "permanentDelegate", state: { delegate: "D111" } }] });
+    l.add("onchain_top_holders", "u", { holders: [{ percentage: "9" }] });
+    const b = alertBlockers(l);
+    expect(b.map((x) => x.kind)).toContain("extension");
+    expect(checkVerdict("**Verdict:** Worth watching.", l).length).toBeGreaterThan(0);
+  });
+  it("agrees with the gate: no blockers exactly when Worth watching is allowed", () => {
+    const cases = [ledger(clean), ledger(live), ledger(null), ledger(clean, "10000"), ledger(clean, "250000", false)];
+    for (const l of cases) expect(alertBlockers(l).length === 0).toBe(checkVerdict("**Verdict:** Worth watching.", l).length === 0);
   });
 });
