@@ -149,3 +149,30 @@ describe("review round 9", () => {
     expect(formulaFits("developer holdings", { label: "dev %", formula: "a / b * 100", inputs: [{ name: "a", ref: "E1.developer_holding_pct" }, sup] })).toBe(false);
   });
 });
+
+describe("review round 10: resource limits and domains", () => {
+  it("refuses formulas that are too long, too deep or too expensive to expand", () => {
+    expect(() => parseFormula("a + ".repeat(80) + "a")).toThrow(/characters|tokens/);
+    expect(() => parseFormula("(".repeat(13) + "a" + ")".repeat(13))).toThrow(/deeper/);
+    // (a+b+c+d)^8 expanded has hundreds of terms: refused, not computed for seconds.
+    const big = Array(8).fill("(a + b + c + d)").join(" * ");
+    const t0 = Date.now();
+    expect(equivalent(big, "a")).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+  it("treats formulas with a different domain as different, even when algebraically equal", () => {
+    expect(equivalent("a / a * b", "b")).toBe(false); // undefined at a = 0, b is not
+    expect(equivalent("b * (c / c)", "b")).toBe(false); // a dummy operand cancelled in
+    expect(equivalent("a / b * 100", "a / b * 100")).toBe(true);
+    expect(equivalent("(1 - (a / b)) * 100", "(b - a) / b * 100")).toBe(true); // same denominator b
+    expect(equivalent("a * b / b", "a")).toBe(false);
+  });
+  it("the calculate tool refuses a division by zero in the real data", async () => {
+    const { runTool } = await import("../src/tools.js");
+    const l = new EvidenceLedger();
+    l.add("src", "u", { x: 5, zero: 0 });
+    const r = await runTool("calculate", { formula: "a / b", label: "x", operands: [{ name: "a", ref: "E1.x" }, { name: "b", ref: "E1.zero" }] }, { ledger: l } as never);
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/finite/);
+  });
+});

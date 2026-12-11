@@ -8,7 +8,11 @@ export type Node =
   | { t: "neg"; x: Node }
   | { t: "bin"; op: "+" | "-" | "*" | "/"; l: Node; r: Node };
 
+export const MAX_FORMULA_CHARS = 300, MAX_TOKENS = 120, MAX_DEPTH = 12, MAX_TERMS = 256, MAX_OPS = 50_000;
+
 export function parseFormula(src: string): Node {
+  // Resource limits: a formula is a short ratio of a few fields, never an essay.
+  if (src.length > MAX_FORMULA_CHARS) throw new Error(`formula longer than ${MAX_FORMULA_CHARS} characters`);
   const toks = src.match(/\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+|[A-Za-z_]\w*|[()+\-*/]|\S/g) ?? [];
   let i = 0;
   const peek = () => toks[i];
@@ -35,6 +39,9 @@ export function parseFormula(src: string): Node {
     if (/^[A-Za-z_]\w*$/.test(t)) return { t: "var", name: t };
     throw new Error(`unexpected ${t} in formula`);
   };
+  if (toks.length > MAX_TOKENS) throw new Error(`formula has more than ${MAX_TOKENS} tokens`);
+  let depth = 0;
+  for (const t of toks) { depth += t === "(" ? 1 : t === ")" ? -1 : 0; if (depth > MAX_DEPTH) throw new Error(`brackets nested deeper than ${MAX_DEPTH}`); }
   const n = expr();
   if (i !== toks.length) throw new Error(`unexpected ${toks[i]} in formula`);
   return n;
@@ -98,14 +105,19 @@ function padd(x: Poly, y: Poly, sign = 1n): Poly {
   }
   return out;
 }
+let budget = MAX_OPS;
+function spend(n: number) { budget -= n; if (budget < 0) throw new Error("formula too expensive to compare"); }
+function capped(p: Poly): Poly { if (p.size > MAX_TERMS) throw new Error(`more than ${MAX_TERMS} polynomial terms`); return p; }
+
 function pmul(x: Poly, y: Poly): Poly {
+  spend(x.size * y.size);
   let out: Poly = new Map();
   for (const [k1, c1] of x) for (const [k2, c2] of y) {
     const key = [...(k1 ? k1.split("*") : []), ...(k2 ? k2.split("*") : [])].sort().join("*");
     if (key.split("*").length > 12) throw new Error("formula too large");
     out = padd(out, new Map([[key, qmul(c1, c2)]]));
   }
-  return out;
+  return capped(out);
 }
 const pzero = (x: Poly) => x.size === 0;
 
@@ -136,10 +148,26 @@ function toRat(n: Node): RatFn {
  * Not a sampling test: no choice of inputs can make an inequivalent formula pass.
  */
 export function equivalent(formula: string, target: string): boolean {
+  budget = MAX_OPS;
   try {
     const x = toRat(parseFormula(formula)), y = toRat(parseFormula(target));
-    return pzero(padd(pmul(x.num, y.den), pmul(y.num, x.den), -1n));
+    if (!pzero(padd(pmul(x.num, y.den), pmul(y.num, x.den), -1n))) return false;
+    // Same algebra is not enough: the domains must match too. "a / a * b" equals b except where a = 0, where it is
+    // undefined. A formula may only divide by what the definition divides by, so it can't be undefined anywhere the
+    // definition is defined (and a dummy operand can't be cancelled in).
+    return sameDenVars(x.den, y.den);
   } catch {
     return false;
   }
+}
+
+function vars(p: Poly): Set<string> {
+  const out = new Set<string>();
+  for (const k of p.keys()) for (const v of k ? k.split("*") : []) out.add(v);
+  return out;
+}
+/** Every operand the formula divides by is one the definition divides by. */
+function sameDenVars(a: Poly, b: Poly) {
+  const x = vars(a), y = vars(b);
+  return [...x].every((v) => y.has(v));
 }
