@@ -33,8 +33,8 @@ describe("AiGuard", () => {
 
   it("gives people a message they can act on", () => {
     const m = friendly(new AiUnavailable(Date.now() + 5 * 60_000, "credit"), "JUP");
-    expect(m).toMatch(/paused/);
-    expect(m).toMatch(/out of credit/);
+    expect(m).toMatch(/temporarily unavailable/);
+    expect(m).not.toMatch(/credit|Claude|API|key/i);
     expect(m).toMatch(/still work/);
     expect(friendly(new Error("x"))).toBe("");
   });

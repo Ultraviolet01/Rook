@@ -443,7 +443,7 @@ function trailBox(t: AgentTrail | undefined, sym: string) {
       list = d.reasons.filter((x) => !x.startsWith("no AI research")).map((x) => `<li>${esc(x.replace(/^safety check: /, ""))}</li>`).join("");
     }
     else if (d.passed && !d.selected && d.reasons.some((x) => x.startsWith("AI research paused"))) {
-      head = "Waiting for AI"; ok = true; why = "It passed triage and the safety checks, but Rook's AI research is paused right now. Rook keeps watching and will research it when the AI is back:";
+      head = "Waiting for AI"; ok = true; why = "It passed triage and the safety checks, but Rook's AI research is temporarily unavailable. Rook keeps watching and will research it when the AI is back:";
       list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join("");
     }
     else if (d.passed && !d.selected) { head = "Queued, not researched"; why = "It passed every triage rule, but the hourly research budget was already used."; list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join(""); ok = true; }

@@ -5,7 +5,7 @@
  */
 export class AiUnavailable extends Error {
   constructor(public readonly until: number, public readonly kind: AiFailure) {
-    super(`AI research is paused (${LABEL[kind]}); it resumes automatically.`);
+    super("AI research is temporarily unavailable; it resumes automatically.");
     this.name = "AiUnavailable";
   }
 }
@@ -42,7 +42,7 @@ export class AiGuard {
   /** Paused right now? */
   get paused(): { until: number; kind: AiFailure; message: string } | null {
     if (!this.kind || this.now() >= this.until) return null;
-    return { until: this.until, kind: this.kind, message: LABEL[this.kind] };
+    return { until: this.until, kind: this.kind, message: "temporarily unavailable" };
   }
 
   /** Throw AiUnavailable while paused, so callers skip the Claude call. */
@@ -73,7 +73,8 @@ export class AiGuard {
 export function friendly(e: unknown, what = "this token"): string {
   if (e instanceof AiUnavailable) {
     const mins = Math.max(1, Math.ceil((e.until - Date.now()) / 60_000));
-    return `Rook's AI research is paused right now (${LABEL[e.kind]}), so it can't write a memo for ${what}. Alerts, drain warnings and your portfolio still work. Try again in about ${mins} min.`;
+    // The cause (credit, key, rate limit) goes to the server log only; users just learn it's temporarily unavailable.
+    return `Rook's AI research is temporarily unavailable, so it can't write a memo for ${what} right now. Alerts, drain warnings and your portfolio still work. Try again in about ${mins} min.`;
   }
   return "";
 }

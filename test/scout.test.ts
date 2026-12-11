@@ -146,7 +146,7 @@ describe("runCycle", () => {
     const r = await runCycle({
       store, now: () => NOW,
       fetch: async () => ({ candidates: cands(), errors: [] }),
-      aiPaused: () => "the Claude API account is out of credit",
+      aiPaused: () => "temporarily unavailable",
       research: async () => { calls++; return { verdict: null, approved: false, gateReasons: [], memoDir: "", issues: 0 }; },
     });
     expect(calls).toBe(0);
