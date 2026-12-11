@@ -168,7 +168,7 @@ describe("review round 4: change fields, liquidity ratios and formula operands",
 
   const ratioLedger = (formula: string, inputs: { name: string; ref: string; value: number }[], label = "liquidity / mcap %", result = 4) => {
     const l = new EvidenceLedger();
-    l.add("onchain_token_pools", "u", [{ reserve_usd: "40000" }]);
+    l.add("onchain_token_pools", "u", [{ reserve_usd: "40000" }, { reserve_usd: "15000" }, { reserve_usd: "20000" }]);
     l.add("onchain_token", "u", { market_cap_usd: "1000000" });
     l.add("calculate", "c", { label, formula, inputs, result });
     return l;
@@ -184,6 +184,12 @@ describe("review round 4: change fields, liquidity ratios and formula operands",
     expect(checkGrounding("Liquidity is 4% of market cap [E3].", ratioLedger("a / 10000", [liq, cap]))[0].reason).toMatch(/liquidity ratio/);
     // Not a division at all.
     expect(checkGrounding("Liquidity is 4% of market cap [E3].", ratioLedger("a - b", [liq, cap]))[0].reason).toMatch(/liquidity ratio/);
+    // Several pools' reserves summed over the market cap (seen live on BONK): (a + b + c) / d * 100.
+    const pools = ["a", "b", "c"].map((name, i) => ({ name, ref: `E1[${i}].reserve_usd`, value: [40000, 15000, 20000][i] }));
+    const d = { name: "d", ref: "E2.market_cap_usd", value: 1000000 };
+    expect(checkGrounding("That reserve is 7.5% of market cap [E3].", ratioLedger("((a + b + c) / d) * 100", [...pools, d], "combined pool reserve as % of market cap", 7.5))).toEqual([]);
+    // But only a sum over the denominator: a + b - c over the cap is not liquidity.
+    expect(checkGrounding("That reserve is 3.5% of market cap [E3].", ratioLedger("((a + b - c) / d) * 100", [...pools, d], "combined pool reserve as % of market cap", 3.5))[0].reason).toMatch(/liquidity ratio/);
   });
 
   it("needs two price observations for a price change and the ATH for a drop from ATH", () => {

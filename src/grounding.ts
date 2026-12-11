@@ -363,7 +363,9 @@ export function formulaFits(concept: string, calc: CalcInfo, claim = ""): boolea
       if (inClaim === "both" || inLabel === "both" || (inClaim && inLabel && inClaim !== inLabel)) return false;
       const wantVolume = (inClaim ?? inLabel) === "volume";
       const L = pick(isLiq), D = pick(wantVolume ? isVolume : isCap);
-      return u.length === 2 && L.length === 1 && D.length === 1 && share(L[0].name, D[0].name);
+      // One liquidity figure, or several pools' reserves summed (how Rook measures liquidity), over one denominator.
+      if (D.length !== 1 || L.length < 1 || L.length !== u.length - 1) return false;
+      return L.length === 1 ? share(L[0].name, D[0].name) : share(sum(L), D[0].name);
     }
     case "price change": return changeOf(isPrice);
     case "market cap change": return changeOf(isCap);
