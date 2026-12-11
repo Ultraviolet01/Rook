@@ -201,3 +201,13 @@ describe("review round 11: denominator domains", () => {
     expect(equivalent("a / b / c", "a / (b * c)")).toBe(true); // same divisors b and c
   });
 });
+
+describe("review round 12: domains must match in both directions", () => {
+  it("rejects a formula that drops a divisor the definition has, and one that adds one", () => {
+    expect(equivalent("1", "a / a")).toBe(false); // defined at a = 0, the definition isn't
+    expect(equivalent("a / a", "1")).toBe(false); // undefined at a = 0, the definition isn't
+    expect(equivalent("a * c / b", "a / (b / c)")).toBe(false); // drops c
+    expect(equivalent("a / (b / c)", "a * c / b")).toBe(false); // adds c
+    expect(equivalent("a / b / c", "a / (b * c)")).toBe(true); // same divisors both ways
+  });
+});

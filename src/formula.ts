@@ -154,10 +154,12 @@ export function equivalent(formula: string, target: string): boolean {
     const x = toRat(fx), y = toRat(fy);
     if (!pzero(padd(pmul(x.num, y.den), pmul(y.num, x.den), -1n))) return false;
     // Same algebra is not enough: the domains must match too. "a / a * b" equals b except where a = 0, and
-    // "a / (b * c) * ((b + 1) / (b + 1))" equals a / (b * c) except where b = -1. Every factor the formula divides by
-    // (at any depth) must be a factor the definition divides by, so the formula is defined wherever the definition is.
-    const allowed = new Set(divisorFactors(fy));
-    return divisorFactors(fx).every((k) => allowed.has(k));
+    // "a / (b * c) * ((b + 1) / (b + 1))" equals a / (b * c) except where b = -1. The formula must divide by exactly the
+    // factors the definition divides by (at any depth), so both are defined at the same inputs.
+    // Both directions: the formula may not add a divisor (undefined where the definition isn't) nor drop one
+    // (defined where the definition isn't, e.g. "1" for "a / a"). The domains must be the same.
+    const dx = new Set(divisorFactors(fx)), dy = new Set(divisorFactors(fy));
+    return dx.size === dy.size && [...dx].every((k) => dy.has(k));
   } catch {
     return false;
   }
