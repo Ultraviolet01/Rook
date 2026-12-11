@@ -92,3 +92,28 @@ describe("field-level grounding", () => {
     expect(checkGrounding("- Daily volume was $318,347 on Dec 8 [E2]", l())).toEqual([]);
   });
 });
+
+describe("signs, percentages and calculation inputs", () => {
+  function l2() {
+    const l = new EvidenceLedger();
+    l.add("onchain_token", "u", { price_change_percentage: { h24: "-12.4" }, market_cap_usd: "5000000" });
+    l.add("onchain_top_holders", "u", { holders: [{ percentage: "30.2" }] });
+    l.add("calculate", "c", { formula: "a / b * 100", inputs: [{ name: "a", ref: "E1.market_cap_usd", value: 5000000 }], result: 77 });
+    return l;
+  }
+  it("rejects a change figure whose direction contradicts the evidence", () => {
+    expect(checkGrounding("Price fell 12.4% in 24h [E1].", l2())).toEqual([]);
+    expect(checkGrounding("Price is down -12.4% [E1].", l2())).toEqual([]);
+    expect(checkGrounding("Price rose 12.4% in 24h [E1].", l2())[0].reason).toMatch(/sign/);
+    expect(checkGrounding("Price is +12.4% today [E1].", l2())[0].reason).toMatch(/sign/);
+  });
+  it("checks what a percentage measures", () => {
+    expect(checkGrounding("Top holders own 30.2% [E2].", l2())).toEqual([]);
+    expect(checkGrounding("The 24h price change is 30.2% [E2].", l2())[0].reason).toMatch(/price change/);
+  });
+  it("treats calculation inputs as their source field, not as derived", () => {
+    expect(checkGrounding("Market cap is $5M [E3].", l2())).toEqual([]);
+    expect(checkGrounding("Liquidity is $5M [E3].", l2())[0].reason).toMatch(/liquidity/);
+    expect(checkGrounding("Liquidity is $77 [E3].", l2())).toEqual([]);
+  });
+});

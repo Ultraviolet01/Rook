@@ -27,7 +27,7 @@ export interface WebDeps {
   botUrl?: string;
   onWalletLinked?: (chatId: number, address: string) => Promise<void>;
   /** Check an anchored hash on-chain. */
-  verifyAnchor?: (signature: string, hash: string, rpc: string) => Promise<boolean>;
+  verifyAnchor?: (signature: string, hash: string, rpc: string, signer?: string) => Promise<boolean>;
   /** Wallet analytics for the overview (cache it: it prices the whole wallet). */
   analyze?: (owner: string) => Promise<WalletAnalytics>;
   /** Research a token now (the same pipeline as /check): records the run and returns the memo card. */
@@ -430,7 +430,7 @@ export function createWeb(d: WebDeps): Server {
       const report = readFileSync(join(dir, "memo.md"), "utf8");
       const evidence = existsSync(join(dir, "evidence.json")) ? readFileSync(join(dir, "evidence.json"), "utf8") : "[]";
       const anchorFile = join(dir, "anchor.json");
-      const anchor = existsSync(anchorFile) ? (JSON.parse(readFileSync(anchorFile, "utf8")) as { signature: string; hash: string; rpc: string }) : null;
+      const anchor = existsSync(anchorFile) ? (JSON.parse(readFileSync(anchorFile, "utf8")) as { signature: string; hash: string; rpc: string; signer?: string }) : null;
 
       if (memoMatch[1] === "memo") {
         let items: Evidence[] = [];
@@ -445,7 +445,7 @@ export function createWeb(d: WebDeps): Server {
       let onChain: boolean | null = null;
       if (d.verifyAnchor) {
         try {
-          onChain = await Promise.race([d.verifyAnchor(anchor.signature, hash, anchor.rpc), new Promise<null>((r) => setTimeout(() => r(null), 8000))]);
+          onChain = await Promise.race([d.verifyAnchor(anchor.signature, hash, anchor.rpc, anchor.signer), new Promise<null>((r) => setTimeout(() => r(null), 8000))]);
         } catch {
           onChain = null;
         }

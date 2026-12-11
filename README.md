@@ -38,7 +38,7 @@ All four are from the running app on real data (a public trader's wallet and mem
 
 ## Built during the hackathon
 
-Everything in this repository was written for Long Tail, starting 1 December 2026; it is not an existing project. The commit history starts on 9 December 2026 (43 commits by 11 December). Built in that window:
+Everything in this repository was written for Long Tail during the hackathon window; it is not an existing project. The public commit history runs from 9 December 2026, and CI (`.github/workflows/ci.yml`) runs the typecheck and tests on every push. Built in that window:
 
 - The research agent, its CoinGecko and Solana tools, the evidence ledger and the grounding check.
 - The scout: new-launch, trending and rising-pool feeds, rule-based triage and the research budget.
@@ -74,7 +74,7 @@ Agents that talk about tokens make numbers up. Rook is built so that it can't do
 3. **Derived numbers are tools too.** Ratios and percentages go through a `calculate` tool. The model names each input by its evidence field (`E5.pools[0].reserve_usd`) and Rook reads the value itself; a formula may not contain any other number except unit constants (1, 24, 60, 100, 1000, 365). The result and its resolved inputs go into the ledger.
 4. **Grounding check.** Rook parses every figure in the memo (`$1.23B`, `41.3%`, `48.2M`) and checks it against the numbers in the evidence it cites, allowing only the rounding its display precision implies. A dollar figure labelled as price, liquidity, volume, market cap or FDV must match a field of that kind (`reserve_usd` for liquidity, `volume_usd` for volume, and so on), not just any number in the record. If anything fails, the agent gets one repair pass with the exact failing lines. Any figure still unverified is printed at the bottom of the memo.
 5. **Verdict gate.** The memo must end in one of four labels: *Strong early signals*, *Worth watching*, *Interesting but wait* or *High risk*. Code enforces hard rules from the fetched evidence: authorities must be verified on Solana; a live mint or freeze authority can never be rated *Strong early signals* or *Worth watching*; *Strong early signals* needs at least $50,000 of verified liquidity. A memo is approved only if it is grounded and passes every rule (`src/verdict.ts`).
-6. **On-chain receipt (optional).** `--anchor` writes `rook:v1:<sha256 of memo + evidence>` to Solana with the Memo program. `rook verify <dir>` recomputes the hash and checks it against the transaction.
+6. **On-chain receipt (optional).** `--anchor` writes `rook:v1:<sha256 of memo + evidence>` to Solana with the Memo program. `rook verify <dir>` recomputes the hash and checks that the transaction succeeded, holds a Memo program instruction with exactly that text, and was signed by the anchoring key.
 
 ## How the CoinGecko API is used
 
@@ -273,7 +273,7 @@ src/store.ts       SQLite: chats, sightings, decisions, runs, watchlist, session
 src/cli.ts         command line
 ```
 
-Built from 1 December 2026 for the Long Tail hackathon. Not financial advice.
+Built for the Long Tail hackathon. Not financial advice.
 
 ## License
 

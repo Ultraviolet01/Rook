@@ -127,7 +127,16 @@ export function checkVerdict(memo: string, ledger: EvidenceLedger): GroundingIss
   if (f.riskyExtensions.length && (v === "Strong early signals" || v === "Worth watching")) {
     issues.push({ line: 0, reason: `"${v}" is not allowed with risky Token-2022 extensions (${f.riskyExtensions.join("; ")}); use "Interesting but wait" or "High risk"` });
   }
-  const unknown = runChecks(ledger).filter((c) => c.status === "unknown");
+  const checks = runChecks(ledger);
+  const failed = checks.filter((c) => c.status === "fail");
+  if (failed.length && (v === "Strong early signals" || v === "Worth watching")) {
+    issues.push({ line: 0, reason: `"${v}" is not allowed while a safety check fails (${failed.map((c) => c.detail).join(", ")}); use "Interesting but wait" or "High risk"` });
+  }
+  const warned = checks.filter((c) => c.status === "warn");
+  if (warned.length && v === "Strong early signals") {
+    issues.push({ line: 0, reason: `"Strong early signals" is not allowed with warnings (${warned.map((c) => c.detail).join(", ")}); use "Worth watching" or lower` });
+  }
+  const unknown = checks.filter((c) => c.status === "unknown");
   if (unknown.length && (v === "Strong early signals" || v === "Worth watching")) {
     issues.push({ line: 0, reason: `"${v}" is not allowed while checks are unverified (${unknown.map((c) => c.detail).join(", ")}); fetch the data or use "Interesting but wait"` });
   }

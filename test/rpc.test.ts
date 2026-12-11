@@ -34,3 +34,22 @@ describe("Solana RPC with several endpoints", () => {
     expect(n).toBe(1);
   });
 });
+
+import { anchorMatches, MEMO_PROGRAM_ID } from "../src/anchor.js";
+describe("anchorMatches", () => {
+  const memo = MEMO_PROGRAM_ID.toBase58();
+  const tx = (over: Record<string, unknown> = {}) => ({
+    meta: { err: null },
+    transaction: { message: { accountKeys: [{ pubkey: "Payer1", signer: true }], instructions: [{ programId: memo, parsed: "rook:v1:abc" }] } },
+    ...over,
+  });
+  it("needs a Memo instruction with exactly the hash, success and a signer", () => {
+    expect(anchorMatches(tx(), "abc")).toBe(true);
+    expect(anchorMatches(tx(), "abc", "Payer1")).toBe(true);
+    expect(anchorMatches(tx(), "abc", "Other")).toBe(false);
+    expect(anchorMatches(tx({ meta: { err: { x: 1 } } }), "abc")).toBe(false);
+    expect(anchorMatches(tx(), "ab")).toBe(false);
+    expect(anchorMatches({ meta: { err: null }, transaction: { message: { accountKeys: [{ pubkey: "P", signer: true }], instructions: [{ programId: "Other111", parsed: "rook:v1:abc" }] } } }, "abc")).toBe(false);
+    expect(anchorMatches(null, "abc")).toBe(false);
+  });
+});

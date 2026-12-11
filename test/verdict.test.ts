@@ -31,6 +31,11 @@ describe("verdict", () => {
     expect(checkVerdict("**Verdict:** Strong early signals.", ledger(clean, "20000"))[0].reason).toMatch(/\$50,000/);
     expect(checkVerdict("**Verdict:** Strong early signals.", ledger(clean))).toEqual([]);
   });
+  it("blocks Worth watching when liquidity fails the $15k floor (review regression)", () => {
+    const r = checkVerdict("**Verdict:** Worth watching.", ledger(clean, "10000"));
+    expect(r.some((i) => /safety check fails/.test(i.reason))).toBe(true);
+    expect(checkVerdict("**Verdict:** Interesting but wait.", ledger(clean, "10000"))).toEqual([]);
+  });
   it("treats missing holder data as unknown and blocks positive verdicts", () => {
     const l = ledger(clean, "250000", false);
     expect(summarizeChecks(runChecks(l))).toBe("4 of 5 checks passed · 1 unknown");

@@ -62,8 +62,8 @@ async function main(argv: string[]) {
     const hash = memoHash(report, evidence);
     const anchorFile = join(dir, "anchor.json");
     if (!existsSync(anchorFile)) return void console.log(`hash ${hash}\nNo anchor.json: this memo was not anchored.`);
-    const a = JSON.parse(readFileSync(anchorFile, "utf8")) as { signature: string; hash: string; rpc: string };
-    const ok = a.hash === hash && (await verifyAnchor(a.signature, hash, a.rpc));
+    const a = JSON.parse(readFileSync(anchorFile, "utf8")) as { signature: string; hash: string; rpc: string; signer?: string };
+    const ok = a.hash === hash && (await verifyAnchor(a.signature, hash, a.rpc, a.signer));
     console.log(ok ? `VERIFIED: memo matches the hash anchored in ${explorerUrl(a.signature, a.rpc)}` : `MISMATCH: memo or evidence changed since it was anchored (local ${hash}).`);
     process.exitCode = ok ? 0 : 1;
     return;
@@ -90,8 +90,9 @@ async function main(argv: string[]) {
 
   if (anchor) {
     const hash = memoHash(report, evidence);
-    const sig = await anchorHash(hash, cfg.anchorRpc, await loadKeypair(cfg.anchorKeypairPath));
-    writeFileSync(join(dir, "anchor.json"), JSON.stringify({ signature: sig, hash, rpc: cfg.anchorRpc }, null, 2));
+    const kp = await loadKeypair(cfg.anchorKeypairPath);
+    const sig = await anchorHash(hash, cfg.anchorRpc, kp);
+    writeFileSync(join(dir, "anchor.json"), JSON.stringify({ signature: sig, hash, rpc: cfg.anchorRpc, signer: kp.publicKey.toBase58() }, null, 2));
     console.error(`Anchored on Solana: ${explorerUrl(sig, cfg.anchorRpc)}`);
   }
 }

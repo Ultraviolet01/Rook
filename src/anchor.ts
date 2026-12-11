@@ -19,11 +19,32 @@ export async function anchorHash(hash: string, rpcUrl: string, payer: Keypair): 
   return sendAndConfirmTransaction(conn, new Transaction().add(ix), [payer]);
 }
 
-/** Check that a transaction carries the Rook memo for this hash. */
-export async function verifyAnchor(signature: string, hash: string, rpcUrl: string): Promise<boolean> {
+/**
+ * Check that a confirmed, successful transaction contains a Memo program instruction whose data is exactly
+ * "rook:v1:<hash>", and that it was signed (by `signer` when one is given). Log text alone isn't enough:
+ * any program could print that string.
+ */
+export async function verifyAnchor(signature: string, hash: string, rpcUrl: string, signer?: string): Promise<boolean> {
   const conn = new Connection(rpcUrl, "confirmed");
-  const tx = await conn.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
-  return Boolean(tx?.meta?.logMessages?.some((l) => l.includes(`rook:v1:${hash}`)));
+  const tx = await conn.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+  return anchorMatches(tx, hash, signer);
+}
+
+type ParsedTxLike = {
+  meta?: { err?: unknown } | null;
+  transaction?: { message?: { accountKeys?: { pubkey: { toString(): string } | string; signer?: boolean }[]; instructions?: { programId: { toString(): string } | string; parsed?: unknown }[] } };
+} | null;
+
+/** The pure part of verifyAnchor, for tests. */
+export function anchorMatches(tx: ParsedTxLike, hash: string, signer?: string): boolean {
+  if (!tx || !tx.meta || tx.meta.err !== null && tx.meta.err !== undefined) return false;
+  const msg = tx.transaction?.message;
+  const want = `rook:v1:${hash}`;
+  const memo = (msg?.instructions ?? []).some((ix) => String(ix.programId) === MEMO_PROGRAM_ID.toBase58() && ix.parsed === want);
+  if (!memo) return false;
+  const signers = (msg?.accountKeys ?? []).filter((k) => k.signer).map((k) => String(typeof k.pubkey === "string" ? k.pubkey : k.pubkey.toString()));
+  if (!signers.length) return false;
+  return signer ? signers.includes(signer) : true;
 }
 
 export function explorerUrl(signature: string, rpcUrl: string): string {

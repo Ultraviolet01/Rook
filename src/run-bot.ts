@@ -78,7 +78,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
       try {
         const hash = memoHash(report, evidence);
         const signature = await anchorHash(hash, cfg.anchorRpc, payer);
-        writeFileSync(join(dir, "anchor.json"), JSON.stringify({ signature, hash, rpc: cfg.anchorRpc }, null, 2));
+        writeFileSync(join(dir, "anchor.json"), JSON.stringify({ signature, hash, rpc: cfg.anchorRpc, signer: payer.publicKey.toBase58() }, null, 2));
         card.anchored = true;
       } catch (e) {
         log(`anchoring ${mint} failed: ${(e as Error).message}`); // the memo is still sent, just without the proof line

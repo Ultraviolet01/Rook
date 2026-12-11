@@ -80,10 +80,10 @@ const CONCEPT_WORDS: [string, RegExp][] = [
   ["price", /\bprice\b/gi],
 ];
 /** What a dollar figure is said to be: the label in the same clause, preferring the words right after it ("$1.2M 24h volume"), then right before it ("liquidity of $1.2M"). */
-export function conceptOf(before: string, after = ""): { concept: string; fromAfter: number } | null {
+export function conceptOf(before: string, after = "", words: [string, RegExp][] = CONCEPT_WORDS): { concept: string; fromAfter: number } | null {
   const first = (text: string, pickLast: boolean) => {
     let best: { name: string; end: number } | null = null, pos = pickLast ? -1 : Infinity;
-    for (const [name, re] of CONCEPT_WORDS) for (const m of text.matchAll(re)) if (pickLast ? m.index! > pos : m.index! < pos) { pos = m.index!; best = { name, end: m.index! + m[0].length }; }
+    for (const [name, re] of words) for (const m of text.matchAll(re)) if (pickLast ? m.index! > pos : m.index! < pos) { pos = m.index!; best = { name, end: m.index! + m[0].length }; }
     return best;
   };
   const next = after.split(/[,;.()\[]|\band\b|\bvs\.?\b|\$/)[0].slice(0, 30);
@@ -93,6 +93,61 @@ export function conceptOf(before: string, after = ""): { concept: string; fromAf
   if (n && gap.length <= 14 && !/\b(with|of|at|for|from|to|than|below|above|vs|versus|on|in)\b/i.test(gap)) return { concept: n.name, fromAfter: n.end };
   const p = first(before.split(/[,;:\]]|\band\b/).at(-1)!.slice(-40), true);
   return p ? { concept: p.name, fromAfter: -1 } : null;
+}
+
+/** Percentages: what they measure, from the words around them, and the evidence fields that can back each. */
+const PCT_CONCEPTS: Record<string, RegExp> = {
+  "holder concentration": /holder|top_?10|top10|percentage|share|concentration/i,
+  "developer holdings": /developer|deployer|creator|dev_/i,
+  "buy/sell split": /buy|sell/i,
+  "transfer fee": /fee|bps/i,
+  supply: /supply|locked|circulating|burn/i,
+  "price change": /change|_pct\b|\bath|\batl|high|low|price/i,
+};
+const PCT_WORDS: [string, RegExp][] = [
+  ["holder concentration", /\bholders?\b|\bwallets?\s+hold\b|\bconcentration\b/gi],
+  ["developer holdings", /\b(?:deployer|developer|creator|dev)\b/gi],
+  ["buy/sell split", /\b(?:buys?|sells?|buyers?|sellers?|buy[\s-]side|sell[\s-]side)\b/gi],
+  ["transfer fee", /\b(?:transfer\s+)?fee\b/gi],
+  ["supply", /\b(?:supply|circulating|locked|burned|burnt)\b/gi],
+  ["price change", /\b(?:price|change|up|down|fell|rose|gained|lost|dropped|declined|jumped|climbed)\b/gi],
+];
+
+/** The numbers in one evidence record. A calculate result is "derived"; its inputs keep the path they were read from. */
+export function evidenceFields(e: { tool: string; data: unknown }): { path: string; value: number; derived: boolean }[] {
+  if (e.tool === "calculate") {
+    const d = e.data as { result?: number; inputs?: { ref?: string; value?: number }[] };
+    const out: { path: string; value: number; derived: boolean }[] = [];
+    if (typeof d?.result === "number") out.push({ path: "result", value: d.result, derived: true });
+    for (const i of d?.inputs ?? []) if (typeof i?.value === "number") out.push({ path: String(i.ref ?? "input"), value: i.value, derived: false });
+    return out;
+  }
+  return fieldsIn(e.data).map((f) => ({ ...f, derived: false }));
+}
+
+const DOWN = /\b(?:down|fell|falls?|fallen|dropp(?:ed|ing)|declin(?:ed|ing)|lost|slid|sank|plunged|decreased?)\b/i;
+const UP = /\b(?:up|rose|rising|gain(?:ed)?|jump(?:ed)?|climb(?:ed)?|surg(?:ed)?|rall(?:ied|y)|increased?)\b/i;
+/** The direction a change figure claims: from its own sign, or a verb in the same clause ("fell 12%", "up 12%"). 0 when it doesn't say. */
+export function directionOf(f: Figure, before: string, after: string): -1 | 0 | 1 {
+  if (f.value < 0) return -1;
+  if (/\+\s*$/.test(before)) return 1;
+  if (!f.isPercent) return 0;
+  const prev = before.split(/[,;:(\]]|\band\b/).at(-1)!.slice(-30), next = after.split(/[,;.(\[]|\band\b/)[0].slice(0, 20);
+  const near = `${prev} ${next}`;
+  const d = DOWN.test(near), u = UP.test(near);
+  return d && !u ? -1 : u && !d ? 1 : 0;
+}
+
+/**
+ * Like matches(), but a figure that states a direction must agree in sign with a raw evidence field:
+ * "down 12%" can't be backed by +12. Calculate results are exempt, since their sign follows the formula
+ * the model chose (e.g. "(peak - price) / peak").
+ */
+export function matchesSigned(fig: Figure, cands: { value: number; derived: boolean }[], dir: -1 | 0 | 1): boolean {
+  return cands.some((c) => {
+    if (dir !== 0 && !c.derived && c.value !== 0 && Math.sign(c.value) !== dir) return false;
+    return matches({ ...fig, value: Math.abs(fig.value) }, [c.value]);
+  });
 }
 
 /** Every number inside a JSON value with the path of keys that leads to it. */
@@ -148,7 +203,7 @@ export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingI
       return;
     }
     const cited = ids.map((id) => ledger.get(id)).filter((e) => e !== undefined);
-    const fields = cited.flatMap((e) => fieldsIn(e.data).map((f) => ({ ...f, derived: e.tool === "calculate" })));
+    const fields = cited.flatMap((e) => evidenceFields(e));
     let from = 0;
     for (const f of figures) {
       const text = f.text.replace(/[,.]+$/, "");
@@ -156,21 +211,24 @@ export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingI
       // Words between figures that already labelled the previous one ("$3.18B market cap at $1,463") don't label this one.
       const before = at >= 0 ? line.slice(from, at) : "";
       const after = at >= 0 ? line.slice(at + text.length) : "";
-      const c = at >= 0 && text.includes("$") ? conceptOf(before, after) : null;
+      const c = at >= 0 ? conceptOf(before, after, f.isPercent ? PCT_WORDS : CONCEPT_WORDS) : null;
       if (at >= 0) from = at + text.length + (c && c.fromAfter >= 0 ? c.fromAfter : 0);
       if (isRuleFigure(f)) continue;
-      if (!matches(f, fields.map((x) => x.value))) {
-        issues.push({ line: i + 1, figure: f.text, reason: `not found in cited evidence ${ids.join(", ")}` });
+      const dir = at >= 0 ? directionOf(f, line.slice(0, at), after) : 0;
+      if (!matchesSigned(f, fields, dir)) {
+        const any = matches(f, fields.map((x) => x.value));
+        issues.push({ line: i + 1, figure: f.text, reason: any ? `the sign is wrong: the cited evidence ${ids.join(", ")} has it ${dir < 0 ? "rising" : "falling"}` : `not found in cited evidence ${ids.join(", ")}` });
         continue;
       }
-      // Field-level check: a figure labelled "liquidity" must match a liquidity field, not any number in the record.
-      // Results of calculate are derived and traceable to their named inputs, so they count for any label.
-      // Dollar amounts only: a percentage usually describes a relation ("below its peak"), not one field.
+      // Field-level check: a figure labelled "liquidity" or "top 10 holders" must match a field of that kind,
+      // not any number in the record. A calculate result is traceable to its named inputs, so it counts for any label;
+      // its inputs keep the meaning of the field they were read from.
       const concept = c?.concept;
       if (!concept) continue;
+      const re = (f.isPercent ? PCT_CONCEPTS : CONCEPTS)[concept];
       // Unlabelled rows (price history tuples like [time, price, volume]) can back any label.
-      const pool = fields.filter((x) => x.derived || /\]\[\d+\]$/.test(x.path) || CONCEPTS[concept].test(x.path)).map((x) => x.value);
-      if (!matches(f, pool)) issues.push({ line: i + 1, figure: f.text, reason: `matches a number in ${ids.join(", ")}, but not a ${concept} field` });
+      const pool = fields.filter((x) => x.derived || /\]\[\d+\]$/.test(x.path) || re.test(x.path));
+      if (!matchesSigned(f, pool, dir)) issues.push({ line: i + 1, figure: f.text, reason: `matches a number in ${ids.join(", ")}, but not a ${concept} field` });
     }
   });
   return issues;
