@@ -235,3 +235,25 @@ describe("formula structure: the result must be the metric, with operands in the
     expect(checkGrounding("Price changed 0.0% [E3].", mk("(a - b) / b * 100", [now, dup], 0, "24h price change %")).length).toBeGreaterThan(0);
   });
 });
+
+describe("live BONK run: labelled pool sums and moves from a high", () => {
+  const ledger = (label: string, formula: string, inputs: { name: string; ref: string; value: number }[], result: number) => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token_pools", "u", [{ reserve_usd: "180000" }, { reserve_usd: "190000" }, { reserve_usd: "56000" }]);
+    l.add("technical_signals", "u", { last_close: 0.0000018, high_all_bars: 0.0000027 });
+    l.add("calculate", "c", { label, formula, inputs, result });
+    return l;
+  };
+  const pools = ["a", "b", "c"].map((name, i) => ({ name, ref: `E1[${i}].reserve_usd`, value: [180000, 190000, 56000][i] }));
+  const px = [{ name: "a", ref: "E2.last_close", value: 0.0000018 }, { name: "b", ref: "E2.high_all_bars", value: 0.0000027 }];
+
+  it("accepts a labelled dollar total of pool reserves, and only an exact sum", () => {
+    expect(checkGrounding("Top three pools combined: $426,000 reserve_usd [E3].", ledger("Combined reserve_usd of the top three pools", "a + b + c", pools, 426000))).toEqual([]);
+    expect(checkGrounding("Top three pools: $314,000 reserve_usd [E3].", ledger("Combined reserve_usd of the top three pools", "a + b - c", pools, 314000))[0].reason).toMatch(/isn.t the metric/);
+  });
+
+  it("accepts a move from the high measured against the high, not the reverse", () => {
+    expect(checkGrounding("Last close is -33.3% from the 30-day high [E3].", ledger("Last close vs 30-day high %", "((a - b) / b) * 100", px, -33.33))).toEqual([]);
+    expect(checkGrounding("Last close is -50% from the 30-day high [E3].", ledger("Last close vs 30-day high %", "((a - b) / a) * 100", px, -50))[0].reason).toMatch(/isn.t the metric/);
+  });
+});

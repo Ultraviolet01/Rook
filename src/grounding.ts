@@ -226,8 +226,26 @@ export function calcIsItsLabel(calc: CalcInfo, f: Figure): boolean {
     const concept = f.isPercent ? refinePct(c, calc.label, "") ?? c : c;
     if (multiple ? multipleFits(concept, calc, calc.label) : formulaFits(concept, calc, calc.label)) return true;
   }
+  // A move from a peak: "last close vs 30-day high %" must be (price - high) / high (x 100) over two price fields,
+  // the reference being the one whose field is the high (or ATH).
+  if (f.isPercent && /\b(?:high|ath|peak|all[\s-]time[\s-]high)\b/i.test(calc.label)) {
+    const u = used(calc);
+    const peak = u.filter((i) => isPrice(i.ref) && /high|ath|all_?time/i.test(i.ref));
+    const other = u.filter((i) => isPrice(i.ref) && !peak.includes(i));
+    if (u.length === 2 && peak.length === 1 && other.length === 1) {
+      const [now, hi] = [other[0].name, peak[0].name];
+      if ([`(${now} - ${hi}) / ${hi} * 100`, `(${hi} - ${now}) / ${hi} * 100`].some((t) => equivalent(calc.formula, t))) return true;
+    }
+  }
+  // "Combined reserve of the top three pools": a dollar total of same-kind money fields, summed exactly.
+  if (f.text.includes("$")) {
+    const u = used(calc), kinds = u.map((i) => kindOf(i.ref)?.[0]);
+    return u.length >= 2 && u.length === calc.inputs.length && new Set(u.map((i) => i.ref)).size === u.length
+      && kinds.every((k) => k === kinds[0] && (k === "liquidity" || k === "volume"))
+      && /\b(?:combined|total|sum|together)\b/i.test(calc.label) && equivalent(calc.formula, `(${u.map((i) => i.name).join(" + ")})`);
+  }
   // "A as % of B", "A to B (x)", "A as a multiple of B", "combined share of ...": a ratio or a sum of named fields.
-  return !f.text.includes("$") && namedRatioOrSum(calc);
+  return namedRatioOrSum(calc);
 }
 
 /** The kind of quantity an evidence field holds, and the words a label uses for it. */
