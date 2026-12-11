@@ -52,6 +52,21 @@ export function evaluate(n: Node, env: Record<string, number>): number {
   }
 }
 
+/** Operand names a formula uses. */
+export function formulaVars(n: Node, out = new Set<string>()): Set<string> {
+  if (n.t === "var") out.add(n.name);
+  else if (n.t === "neg") formulaVars(n.x, out);
+  else if (n.t === "bin") { formulaVars(n.l, out); formulaVars(n.r, out); }
+  return out;
+}
+/** Number literals a formula contains. */
+export function formulaNumbers(n: Node, out: string[] = []): string[] {
+  if (n.t === "num") out.push(n.v);
+  else if (n.t === "neg") formulaNumbers(n.x, out);
+  else if (n.t === "bin") { formulaNumbers(n.l, out); formulaNumbers(n.r, out); }
+  return out;
+}
+
 // ---- Exact symbolic form: a formula becomes a ratio of two polynomials with exact rational coefficients. ----
 
 type Q = { n: bigint; d: bigint }; // rational, d > 0, reduced

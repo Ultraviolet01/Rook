@@ -3,7 +3,7 @@ import { CoinGecko } from "../src/coingecko.js";
 import { loadConfig } from "../src/config.js";
 import { EvidenceLedger } from "../src/evidence.js";
 import { SolanaRpc } from "../src/solana.js";
-import { runTool, safeArithmetic } from "../src/tools.js";
+import { runTool } from "../src/tools.js";
 
 const MINT = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
 
@@ -73,7 +73,9 @@ describe("tools", () => {
     // a path that isn't a number is refused
     expect((await runTool("calculate", { formula: "a", label: "x", operands: [{ name: "a", ref: "E1.pools" }] }, d)).isError).toBe(true);
     expect((await runTool("calculate", { formula: "a * b", label: "x", operands: [{ name: "a", ref: "E1.market.cap" }] }, d)).isError).toBe(true);
-    expect(() => safeArithmetic("process.exit()")).toThrow();
+    // Anything outside the arithmetic grammar is refused before evaluation (no string becomes code).
+    for (const bad of ["process.exit()", "a.constructor", "a; b", "a ** 2", "z + a", "(a"])
+      expect((await runTool("calculate", { formula: bad, label: "x", operands: [{ name: "a", ref: "E1.pools[0].reserve_usd" }, { name: "b", ref: "E1.pools[0].reserve_usd" }] }, d)).isError, bad).toBe(true);
   });
 
   it("technical_signals falls back to hourly candles for young pools", async () => {

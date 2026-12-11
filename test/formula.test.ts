@@ -131,3 +131,21 @@ describe("figures whose sentence doesn't name the metric (review round 8)", () =
     expect(checkGrounding("The ratio is 0.75 [E2].", led({ label: "something", formula: "a / b", inputs: xs, result: 0.75 }))[0].reason).toMatch(/isn't the metric/);
   });
 });
+
+describe("review round 9", () => {
+  it("rejects a liquidity ratio whose label and sentence name different denominators", () => {
+    const l = new EvidenceLedger();
+    l.add("src", "u", [{ reserve_usd: "40000", volume_usd_24h: "1000000" }]);
+    const calc = (label: string) => ({ label, formula: "a / b * 100", inputs: [{ name: "a", ref: "E1[0].reserve_usd", value: 40000 }, { name: "b", ref: "E1[0].volume_usd_24h", value: 1000000 }], result: 4 });
+    l.add("calculate", "c", calc("liquidity / volume %"));
+    expect(checkGrounding("Liquidity is 4% of 24h volume [E2].", l)).toEqual([]);
+    // Label says volume, sentence says market cap: the calculation isn't the claim.
+    expect(checkGrounding("Liquidity is 4% of market cap [E2].", l)[0].reason).toMatch(/liquidity ratio/);
+  });
+  it("needs a developer balance, not a developer percentage, as the numerator", async () => {
+    const { formulaFits } = await import("../src/grounding.js");
+    const sup = { name: "b", ref: "E1.total_supply" };
+    expect(formulaFits("developer holdings", { label: "dev %", formula: "a / b * 100", inputs: [{ name: "a", ref: "E1.developer_balance" }, sup] })).toBe(true);
+    expect(formulaFits("developer holdings", { label: "dev %", formula: "a / b * 100", inputs: [{ name: "a", ref: "E1.developer_holding_pct" }, sup] })).toBe(false);
+  });
+});

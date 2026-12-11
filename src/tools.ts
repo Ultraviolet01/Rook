@@ -1,3 +1,4 @@
+import { evaluate, formulaNumbers, formulaVars, parseFormula } from "./formula.js";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import type { CoinGecko } from "./coingecko.js";
@@ -147,15 +148,6 @@ export function resolveRef(ledger: ToolDeps["ledger"], ref: string): number {
   const n = typeof cur === "number" ? cur : typeof cur === "string" && cur.trim() !== "" ? Number(cur) : NaN;
   if (!Number.isFinite(n)) throw new Error(`${ref} is not a number in the evidence`);
   return n;
-}
-
-/** Evaluate arithmetic only: digits, operators, parentheses, whitespace. No identifiers ever reach eval. */
-export function safeArithmetic(expr: string): number {
-  if (!/^[\d\s.+\-*/()eE]+$/.test(expr) || /[eE][^\d+\-]/.test(expr)) throw new Error("only numbers and + - * / ( ) are allowed");
-  // eslint-disable-next-line no-new-func
-  const v = Function(`"use strict"; return (${expr});`)();
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error("expression did not produce a finite number");
-  return v;
 }
 
 export const TOOLS = [
@@ -390,12 +382,17 @@ export const TOOLS = [
         if (o.name in values) throw new Error(`operand ${o.name} given twice`);
         values[o.name] = resolveRef(d.ledger, o.ref);
       }
-      const used = new Set(formula.match(/[a-z]/g) ?? []);
-      for (const n of used) if (!(n in values)) throw new Error(`formula uses ${n} but no operand ${n} was given`);
-      for (const lit of formula.replace(/[a-h]/g, " ").match(/\d+(\.\d+)?/g) ?? [])
+      // One grammar for computing and for checking: parse once (numbers, operands a-h, + - * / and brackets),
+      // then evaluate the tree. No string is ever turned into code.
+      const tree = parseFormula(formula);
+      for (const n of formulaVars(tree)) {
+        if (!/^[a-h]$/.test(n)) throw new Error(`unknown name ${n} in formula; operands are a to h`);
+        if (!(n in values)) throw new Error(`formula uses ${n} but no operand ${n} was given`);
+      }
+      for (const lit of formulaNumbers(tree))
         if (!CONSTANTS.has(Number(lit))) throw new Error(`the number ${lit} isn't allowed in a formula; reference it from the evidence as an operand`);
-      const expression = formula.replace(/[a-h]/g, (n) => `(${values[n]})`);
-      const result = safeArithmetic(expression);
+      const result = evaluate(tree, values);
+      if (!Number.isFinite(result)) throw new Error("formula did not produce a finite number");
       const inputs = operands.map((o) => ({ name: o.name, ref: o.ref, value: values[o.name] }));
       return { source: `calculate(${formula}) with ${operands.map((o) => `${o.name}=${o.ref}`).join(", ")}`, data: { label, formula, inputs, result } };
     },

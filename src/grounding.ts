@@ -318,6 +318,8 @@ const isBalance = (r: string) => /amount|balance|ui_?amount/i.test(r);
 const isSupply = (r: string) => /supply/i.test(r);
 const isTotalSupply = (r: string) => /max_?supply|total_?supply|\.supply$/i.test(r);
 const isDev = (r: string) => /developer|deployer|creator|dev_/i.test(r);
+/** A developer's token balance (an amount), not a field that is already a percentage of supply. */
+const isDevBalance = (r: string) => isDev(r) && /amount|balance|tokens|holding(?!_?(?:pct|percent|share))/i.test(r) && !/pct|percent|share|ratio|bps/i.test(r);
 const isBuy = (r: string) => /buy/i.test(r);
 const isSell = (r: string) => /sell/i.test(r);
 const isBps = (r: string) => /bps|basis_?points/i.test(r);
@@ -352,8 +354,14 @@ export function formulaFits(concept: string, calc: CalcInfo, claim = ""): boolea
     // ---- percentages ----
     case "liquidity ratio": {
       // Liquidity as a share of market cap and liquidity against volume are different metrics.
-      const wantVolume = /\bvolume\b/i.test(label) || (/\bvolume\b/i.test(claim) && !/market\s*cap|mcap|fdv/i.test(claim));
-      if (!wantVolume && /\bvolume\b/i.test(label)) return false;
+      // The sentence and the label must name the same denominator; if they disagree, the calculation isn't the claim.
+      const denom = (t: string) => {
+        const v = /\bvolume\b/i.test(t), c = /market\s*cap|mcap|\bfdv\b|fully[\s-]diluted/i.test(t);
+        return v && c ? "both" : v ? "volume" : c ? "cap" : null;
+      };
+      const inClaim = denom(claim), inLabel = denom(label);
+      if (inClaim === "both" || inLabel === "both" || (inClaim && inLabel && inClaim !== inLabel)) return false;
+      const wantVolume = (inClaim ?? inLabel) === "volume";
       const L = pick(isLiq), D = pick(wantVolume ? isVolume : isCap);
       return u.length === 2 && L.length === 1 && D.length === 1 && share(L[0].name, D[0].name);
     }
@@ -368,7 +376,7 @@ export function formulaFits(concept: string, calc: CalcInfo, claim = ""): boolea
       return S.length === 1 && B.length === u.length - 1 && B.length > 0 && share(sum(B), S[0].name);
     }
     case "developer holdings": {
-      const D = pick(isDev).filter((i) => !isSupply(i.ref)), S = pick(isTotalSupply);
+      const D = pick(isDevBalance).filter((i) => !isSupply(i.ref)), S = pick(isTotalSupply);
       return u.length === 2 && D.length === 1 && S.length === 1 && share(D[0].name, S[0].name);
     }
     case "buy/sell split": {
