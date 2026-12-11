@@ -1,3 +1,4 @@
+import { friendly } from "./ai-guard.js";
 import { WSOL_MINT } from "./solana.js";
 import { randomBytes } from "node:crypto";
 import type { MemoResult } from "./agent.js";
@@ -347,6 +348,8 @@ Rook only reads your public balances. /unlink removes it.`);
       await api.edit(chat, msgId, html, { keyboard });
     } catch (e) {
       this.log(`check ${mint} failed: ${(e as Error).message}`);
+      const paused = friendly(e, esc(short(mint)));
+      if (paused) return void (await api.edit(chat, msgId, paused));
       await api.edit(chat, msgId, `I couldn't finish researching ${esc(short(mint))}: the data source didn't answer. Nothing is shown until it can be checked. Try again in a few minutes.`);
     } finally {
       this.inflight.delete(mint);

@@ -442,6 +442,10 @@ function trailBox(t: AgentTrail | undefined, sym: string) {
       head = "Not researched by AI"; why = "It passed triage, but a quick safety check shows it couldn't become an alert, so Rook didn't spend an AI research run on it. Press Research to run one anyway:";
       list = d.reasons.filter((x) => !x.startsWith("no AI research")).map((x) => `<li>${esc(x.replace(/^safety check: /, ""))}</li>`).join("");
     }
+    else if (d.passed && !d.selected && d.reasons.some((x) => x.startsWith("AI research paused"))) {
+      head = "Waiting for AI"; ok = true; why = "It passed triage and the safety checks, but Rook's AI research is paused right now. Rook keeps watching and will research it when the AI is back:";
+      list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join("");
+    }
     else if (d.passed && !d.selected) { head = "Queued, not researched"; why = "It passed every triage rule, but the hourly research budget was already used."; list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join(""); ok = true; }
     else if (d.passed) { head = "Picked for research"; ok = true; why = "It passed every triage rule:"; list = d.reasons.map((x) => `<li>${esc(x)}</li>`).join(""); }
     else { head = "Dropped at triage"; why = `Rook looked at ${esc(sym)} and didn't research it. It didn't meet these rules:`; list = d.reasons.map((x) => `<li>${esc(dropReason(x))} <span class="m">(${esc(x)})</span></li>`).join(""); }

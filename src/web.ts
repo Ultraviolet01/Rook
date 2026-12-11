@@ -1,3 +1,4 @@
+import { friendly } from "./ai-guard.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -358,7 +359,7 @@ export function createWeb(d: WebDeps): Server {
         jobs.set(mint, job);
         d.research(mint, (step) => job.steps.push(step), trigger)
           .then((c) => Object.assign(job, { status: "done", memoId: c.memoId, verdict: c.verdict, approved: c.approved, at: now() }))
-          .catch((e) => Object.assign(job, { status: "failed", error: `Research didn't finish: ${(e as Error).message}`.slice(0, 200), at: now() }));
+          .catch((e) => Object.assign(job, { status: "failed", error: friendly(e) || `Research didn't finish: ${(e as Error).message}`.slice(0, 200), at: now() }));
         return json(res, 202, { mint, ...job });
       }
       return json(res, 405, { error: "Method not allowed." });

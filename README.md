@@ -149,6 +149,8 @@ Each cycle:
 3. **Safety pre-screen (no AI).** Before spending a Claude call, Rook runs the checks its verdict gate enforces with plain CoinGecko and Solana RPC calls: mint and freeze authority, transfer-fee authority, liquidity and holder concentration. If any fails or can't be verified, no memo could become an alert, so the token isn't researched automatically. It shows in Activity as "Not researched by AI" with the failed checks, and is re-checked after 6 hours. Anyone can still press Research to run the full AI research on demand (`src/prescreen.ts`).
 4. **Research.** Tokens that pass go through the same grounded research agent, told why the scout flagged them.
 
+If the Claude API can't serve requests (out of credit, rejected key, rate limit, overload), Rook pauses AI research instead of failing on every token: 30 minutes for credit or key problems, 2 minutes for rate limits and overload. Then it tries again on its own. During the pause, scouting, triage, safety checks, drain alerts, wallet analytics, the web app and the bot keep running. Tokens that pass show as "Waiting for AI", and anyone who asks for a memo is told why it's paused (`src/ai-guard.ts`).
+
 Every sighting, triage decision (with its reasons) and research run is kept in SQLite at `data/rook.db` (set `ROOK_DB` to move it).
 
 ## Telegram bot

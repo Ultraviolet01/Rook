@@ -138,4 +138,28 @@ describe("runCycle", () => {
     expect(researched).toEqual([MINT_A]);
     store.close();
   });
+
+  it("keeps scouting when AI research is paused, and stops a cycle's research when Claude fails mid-way", async () => {
+    const { AiUnavailable } = await import("../src/ai-guard.js");
+    const store = new Store(":memory:");
+    let calls = 0;
+    const r = await runCycle({
+      store, now: () => NOW,
+      fetch: async () => ({ candidates: cands(), errors: [] }),
+      aiPaused: () => "the Claude API account is out of credit",
+      research: async () => { calls++; return { verdict: null, approved: false, gateReasons: [], memoDir: "", issues: 0 }; },
+    });
+    expect(calls).toBe(0);
+    expect(r.decisions.filter((d) => d.passed).every((d) => !d.selected && d.reasons.at(-1)!.startsWith("AI research paused"))).toBe(true);
+
+    const store2 = new Store(":memory:");
+    const r2 = await runCycle({
+      store: store2, now: () => NOW,
+      fetch: async () => ({ candidates: cands(), errors: [] }),
+      research: async () => { calls++; throw new AiUnavailable(NOW + 1, "credit"); },
+    });
+    expect(calls).toBe(1); // the second selected token isn't tried
+    expect(r2.researched).toEqual([]);
+    store.close(); store2.close();
+  });
 });

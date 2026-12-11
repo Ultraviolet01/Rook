@@ -2,6 +2,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { investigate } from "./agent.js";
 import { prescreen } from "./prescreen.js";
+import { AiGuard } from "./ai-guard.js";
 import { anchorHash, loadKeypair, verifyAnchor } from "./anchor.js";
 import { Bot, COMMANDS, toCard, type MemoCard } from "./bot.js";
 import { CoinGecko } from "./coingecko.js";
@@ -54,13 +55,18 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
   const anchorOn = process.env.ROOK_ANCHOR !== "off" && existsSync(cfg.anchorKeypairPath);
   const payer = anchorOn ? await loadKeypair(cfg.anchorKeypairPath) : null;
 
+  // If Claude can't serve requests (no credit, bad key, overload), AI research pauses; nothing else stops.
+  const ai = new AiGuard(Date.now, log);
+  process.on("unhandledRejection", (e) => log(`unhandled: ${(e as Error)?.message ?? e}`));
+  process.on("uncaughtException", (e) => log(`uncaught: ${e.message}`));
+
   const research = async (prompt: string, mint: string, onStep?: (s: string) => void, record = true, trigger = "check"): Promise<MemoCard> => {
     // Scout runs are recorded by runCycle; /check runs are recorded here.
     const runId = record ? store.startRun(mint, trigger, new Date().toISOString()) : null;
     const seen = new Set<string>();
     let r: Awaited<ReturnType<typeof investigate>>;
     try {
-      r = await investigate(prompt, cfg, {
+      r = await ai.run(() => investigate(prompt, cfg, {
       onEvent: (e) => {
         if (e.type === "tool" && e.ok && STEP[e.name] && !seen.has(e.name)) {
           seen.add(e.name);
@@ -68,7 +74,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         }
         if (e.type === "repair") onStep?.("Checking every figure against its source");
       },
-    });
+    }));
     } catch (e) {
       if (runId !== null) store.finishRun(runId, new Date().toISOString(), { status: "failed", error: (e as Error).message });
       throw e;
@@ -143,6 +149,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         log,
         // Claude only runs on tokens that could become alerts; the rest wait for a user's Research tap.
         prescreen: (c) => prescreen(c.mint, { cg, rpc }),
+        aiPaused: () => ai.paused?.message ?? null,
         research: async (c, d) => {
           const card = await research(researchPrompt(c, d), c.mint, undefined, false);
           const sent = await bot.broadcast(card);

@@ -15,6 +15,8 @@ export interface CycleDeps {
    * Claude isn't called: the token waits for a user to press Research.
    */
   prescreen?: (c: Candidate) => Promise<{ ok: boolean; reasons: string[] }>;
+  /** Why AI research is paused right now (e.g. no Claude credit), or null. Triage and pre-screen still run. */
+  aiPaused?: () => string | null;
   rules?: TriageRules;
   now?: () => number;
   log?: (line: string) => void;
@@ -73,6 +75,12 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
       }
     }
   }
+  const pause = d.aiPaused?.() ?? null;
+  if (pause) {
+    for (const [i, dec] of decisions.entries())
+      if (dec.selected) decisions[i] = { ...dec, selected: false, reasons: [...dec.reasons, `AI research paused: ${pause}`] };
+    log(`scout: AI research paused (${pause}); triage and safety checks still ran`);
+  }
   for (const dec of decisions) d.store.recordDecision(dec, at);
   log(`scout: ${candidates.length} token(s) seen, ${decisions.filter((x) => x.selected).length} picked for research`);
 
@@ -89,6 +97,12 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
         log(`  → ${r.verdict ?? "no verdict"} · ${r.approved ? "gate approved" : `gate rejected: ${r.gateReasons.join("; ")}`} · ${r.memoDir}`);
       } catch (e) {
         const msg = (e as Error).message;
+        if ((e as Error).name === "AiUnavailable") {
+          // Claude stopped answering mid-cycle: drop this run and leave the rest of the queue for later.
+          d.store.finishRun(runId, new Date(now()).toISOString(), { status: "failed", error: msg });
+          log(`  ${msg} Skipping the rest of this cycle's research.`);
+          break;
+        }
         d.store.finishRun(runId, new Date(now()).toISOString(), { status: "failed", error: msg });
         researched.push({ mint: c.mint, verdict: null, approved: false, error: msg });
         log(`  ✗ research failed: ${msg}`);
