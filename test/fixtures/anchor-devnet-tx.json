@@ -1,0 +1,18 @@
+{
+  "signature": "3KKGbxWNije2w7fbFZrUjr68Wy5t5GyvXfTMqKQ4LNTTkAm9nqZvsWwcSyoMctCshv43WoJtkUGHUZcX4yTcCJ5T",
+  "hash": "94959d78db4cbe998f4861da877661bf72108590e3022db957d186f6007f8597",
+  "signer": "7zuWY2U4tuPRdNgYm9YEcEd9tA4gDVdrRYhhU4LXvQJk",
+  "note": "getParsedTransaction (finalized) for a memo Rook anchored on devnet, trimmed to the fields verifyAnchor reads",
+  "tx": {
+    "meta": { "err": null },
+    "transaction": { "message": {
+      "accountKeys": [
+        { "pubkey": "7zuWY2U4tuPRdNgYm9YEcEd9tA4gDVdrRYhhU4LXvQJk", "signer": true, "source": "transaction", "writable": true },
+        { "pubkey": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", "signer": false, "source": "transaction", "writable": false }
+      ],
+      "instructions": [
+        { "stackHeight": 1, "parsed": "rook:v1:94959d78db4cbe998f4861da877661bf72108590e3022db957d186f6007f8597", "program": "spl-memo", "programId": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" }
+      ]
+    } }
+  }
+}

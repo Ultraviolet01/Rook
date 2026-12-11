@@ -12,3 +12,12 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build
+      - run: ROOK_LIVE_DEVNET=1 npx vitest run test/rpc.test.ts
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t rook:ci .
+      - name: Image starts and loads its code
+        run: docker run --rm --entrypoint node rook:ci --import /app/node_modules/tsx/dist/esm/index.mjs -e "await import('/app/src/grounding.ts'); await import('/app/src/anchor.ts'); console.log('ok')"

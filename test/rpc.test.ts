@@ -35,7 +35,16 @@ describe("Solana RPC with several endpoints", () => {
   });
 });
 
-import { anchorMatches, MEMO_PROGRAM_ID } from "../src/anchor.js";
+import { readFileSync } from "node:fs";
+import { anchorMatches, base58Decode, MEMO_PROGRAM_ID, verifyAnchor } from "../src/anchor.js";
+const real = JSON.parse(readFileSync(new URL("./fixtures/anchor-devnet-tx.json", import.meta.url), "utf8"));
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function b58(bytes: Uint8Array) {
+  let n = 0n; for (const b of bytes) n = n * 256n + BigInt(b);
+  let s = ""; while (n > 0n) { s = B58[Number(n % 58n)] + s; n /= 58n; }
+  for (const b of bytes) { if (b !== 0) break; s = "1" + s; }
+  return s;
+}
 describe("anchorMatches", () => {
   const memo = MEMO_PROGRAM_ID.toBase58();
   const tx = (over: Record<string, unknown> = {}) => ({
@@ -52,4 +61,28 @@ describe("anchorMatches", () => {
     expect(anchorMatches({ meta: { err: null }, transaction: { message: { accountKeys: [{ pubkey: "P", signer: true }], instructions: [{ programId: "Other111", parsed: "rook:v1:abc" }] } } }, "abc")).toBe(false);
     expect(anchorMatches(null, "abc")).toBe(false);
   });
+});
+
+describe("anchorMatches on a real Rook devnet transaction", () => {
+  it("accepts the recorded RPC response, with and without the expected signer", () => {
+    expect(anchorMatches(real.tx, real.hash, real.signer)).toBe(true);
+    expect(anchorMatches(real.tx, real.hash)).toBe(true);
+    expect(anchorMatches(real.tx, real.hash, "SomeoneElse111111111111111111111111111111111")).toBe(false);
+    expect(anchorMatches(real.tx, real.hash.replace(/.$/, "0"))).toBe(false);
+  });
+  it("decodes raw base58 instruction data when the RPC doesn't parse the memo", () => {
+    const raw = structuredClone(real.tx);
+    const ix = raw.transaction.message.instructions[0];
+    delete ix.parsed; delete ix.program;
+    ix.data = b58(new TextEncoder().encode(`rook:v1:${real.hash}`));
+    expect(new TextDecoder().decode(base58Decode(ix.data)!)).toBe(`rook:v1:${real.hash}`);
+    expect(anchorMatches(raw, real.hash, real.signer)).toBe(true);
+    ix.data = b58(new TextEncoder().encode(`rook:v1:${real.hash}x`));
+    expect(anchorMatches(raw, real.hash, real.signer)).toBe(false);
+  });
+  // Live check against devnet: ROOK_LIVE_DEVNET=1 npm test
+  it.skipIf(!process.env.ROOK_LIVE_DEVNET)("verifies the real transaction on devnet at finalized commitment", async () => {
+    expect(await verifyAnchor(real.signature, real.hash, "https://api.devnet.solana.com", real.signer)).toBe(true);
+    expect(await verifyAnchor(real.signature, real.hash.replace(/.$/, "0"), "https://api.devnet.solana.com", real.signer)).toBe(false);
+  }, 30000);
 });

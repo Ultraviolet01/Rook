@@ -97,7 +97,7 @@ export function conceptOf(before: string, after = "", words: [string, RegExp][] 
 
 /** Percentages: what they measure, from the words around them, and the evidence fields that can back each. */
 const PCT_CONCEPTS: Record<string, RegExp> = {
-  "holder concentration": /holder|top_?10|top10|percentage|share|concentration/i,
+  "holder concentration": /holder|top_?10|largest|concentration/i,
   "developer holdings": /developer|deployer|creator|dev_/i,
   "buy/sell split": /buy|sell/i,
   "transfer fee": /fee|bps/i,
@@ -116,9 +116,13 @@ const PCT_WORDS: [string, RegExp][] = [
 /** The numbers in one evidence record. A calculate result is "derived"; its inputs keep the path they were read from. */
 export function evidenceFields(e: { tool: string; data: unknown }): { path: string; value: number; derived: boolean }[] {
   if (e.tool === "calculate") {
-    const d = e.data as { result?: number; inputs?: { ref?: string; value?: number }[] };
+    const d = e.data as { result?: number; label?: string; inputs?: { ref?: string; value?: number }[] };
     const out: { path: string; value: number; derived: boolean }[] = [];
-    if (typeof d?.result === "number") out.push({ path: "result", value: d.result, derived: true });
+    // The result's "path" is its label plus the fields it was computed from, so the field check can ask
+    // what it measures: "liquidity / mcap %" from E5.reserve_usd and E2.market_cap_usd is a liquidity ratio, not a liquidity.
+    // Records from before field references existed list only record ids ("E4"); refs is then empty.
+    const refs = (d?.inputs ?? []).map((i) => (typeof i === "object" && i ? String(i.ref ?? "") : "")).filter(Boolean).join(" ");
+    if (typeof d?.result === "number") out.push({ path: `calc:${d.label ?? ""} [${refs}]`, value: d.result, derived: true });
     for (const i of d?.inputs ?? []) if (typeof i?.value === "number") out.push({ path: String(i.ref ?? "input"), value: i.value, derived: false });
     return out;
   }
@@ -138,14 +142,33 @@ export function directionOf(f: Figure, before: string, after: string): -1 | 0 | 
   return d && !u ? -1 : u && !d ? 1 : 0;
 }
 
+const DOWN_LABEL = /^calc:[^\[]*\b(?:drop|drawdown|decline|fall|below|down|loss|off\s+(?:the\s+)?(?:high|peak|ath))\b/i;
+
+/**
+ * Whether a calculate result can back a figure labelled with this concept: its label must name the concept,
+ * at least one input must be a field of that kind, and a ratio ("a / b", "%", "multiple") can't back a dollar amount.
+ */
+export function calcMeans(path: string, re: RegExp, isDollar: boolean): boolean {
+  const m = /^calc:(.*) \[(.*)\]$/.exec(path);
+  if (!m) return false;
+  const [, label, refs] = m;
+  // Inputs must include a field of that kind. Legacy records without field references are judged by label alone.
+  const said = `${label} ${label.replace(/[\s-]+/g, "_")}`;
+  if (!re.test(said) || (refs && !re.test(refs))) return false;
+  // A ratio or multiple can back "3.9%" or "39.2x", never a dollar amount.
+  return !isDollar || !/\s\/\s|%|\bratio\b|\bmultiple\b|\bper\b|\bshare\b|\bpct\b|\bpercent/i.test(label);
+}
+
 /**
  * Like matches(), but a figure that states a direction must agree in sign with a raw evidence field:
- * "down 12%" can't be backed by +12. Calculate results are exempt, since their sign follows the formula
+ * "down 12%" can't be backed by +12. This applies to calculate results too, read through their label
  * the model chose (e.g. "(peak - price) / peak").
  */
-export function matchesSigned(fig: Figure, cands: { value: number; derived: boolean }[], dir: -1 | 0 | 1): boolean {
+export function matchesSigned(fig: Figure, cands: { value: number; derived: boolean; path?: string }[], dir: -1 | 0 | 1): boolean {
   return cands.some((c) => {
-    if (dir !== 0 && !c.derived && c.value !== 0 && Math.sign(c.value) !== dir) return false;
+    // A calculation labelled as a fall ("drop from ATH", "close below high") reports its size as a positive number.
+    const flip = c.derived && c.path && DOWN_LABEL.test(c.path) ? -1 : 1;
+    if (dir !== 0 && c.value !== 0 && Math.sign(c.value) * flip !== dir) return false;
     return matches({ ...fig, value: Math.abs(fig.value) }, [c.value]);
   });
 }
@@ -227,7 +250,7 @@ export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingI
       if (!concept) continue;
       const re = (f.isPercent ? PCT_CONCEPTS : CONCEPTS)[concept];
       // Unlabelled rows (price history tuples like [time, price, volume]) can back any label.
-      const pool = fields.filter((x) => x.derived || /\]\[\d+\]$/.test(x.path) || re.test(x.path));
+      const pool = fields.filter((x) => (x.derived ? calcMeans(x.path, re, f.text.includes("$")) : /\]\[\d+\]$/.test(x.path) || re.test(x.path)));
       if (!matchesSigned(f, pool, dir)) issues.push({ line: i + 1, figure: f.text, reason: `matches a number in ${ids.join(", ")}, but not a ${concept} field` });
     }
   });

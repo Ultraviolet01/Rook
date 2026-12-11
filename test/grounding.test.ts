@@ -114,6 +114,32 @@ describe("signs, percentages and calculation inputs", () => {
   it("treats calculation inputs as their source field, not as derived", () => {
     expect(checkGrounding("Market cap is $5M [E3].", l2())).toEqual([]);
     expect(checkGrounding("Liquidity is $5M [E3].", l2())[0].reason).toMatch(/liquidity/);
-    expect(checkGrounding("Liquidity is $77 [E3].", l2())).toEqual([]);
+    // The review's example: a "liquidity / mcap %" result of 77 is not a liquidity of $77.
+    expect(checkGrounding("Liquidity is $77 [E3].", l2())[0].reason).toMatch(/liquidity/);
+  });
+  it("does not let a price-change percentage back a holder claim (review regression)", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token", "u", { price_change_percentage: { h24: "-12.4" } });
+    expect(checkGrounding("Top holders own 12.4% [E1].", l)[0].reason).toMatch(/holder concentration/);
+  });
+  it("reads a calculation's meaning from its label and input fields", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_pools", "u", { pools: [{ reserve_usd: "40000" }] });
+    l.add("onchain_token", "u", { market_cap_usd: "1000000" });
+    l.add("calculate", "c", { label: "liquidity / mcap %", formula: "a / b * 100", inputs: [{ name: "a", ref: "E1.pools[0].reserve_usd", value: 40000 }, { name: "b", ref: "E2.market_cap_usd", value: 1000000 }], result: 4 });
+    l.add("calculate", "c", { label: "total liquidity across pools", formula: "a + b", inputs: [{ name: "a", ref: "E2.market_cap_usd", value: 1000000 }], result: 1040000 });
+    expect(checkGrounding("Liquidity is 4% of market cap [E3].", l)).toEqual([]);
+    expect(checkGrounding("Liquidity is $4 [E3].", l)[0].reason).toMatch(/liquidity/); // a ratio isn't a dollar amount
+    expect(checkGrounding("Liquidity totals $1.04M [E4].", l)[0].reason).toMatch(/liquidity/); // label says liquidity, inputs don't
+  });
+  it("checks the sign of calculated changes, reading falls from the label", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_ohlcv", "u", { ohlcv: [[1, 2, 3, 1, 1.5, 9]] });
+    l.add("calculate", "c", { label: "change since open %", formula: "(b - a) / a * 100", inputs: [], result: -26 });
+    l.add("calculate", "c", { label: "drop from high %", formula: "(a - b) / a * 100", inputs: [], result: 50 });
+    expect(checkGrounding("Price fell 26% since the open [E2].", l)).toEqual([]);
+    expect(checkGrounding("Price rose 26% since the open [E2].", l)[0].reason).toMatch(/sign/);
+    expect(checkGrounding("Price is down 50% from the high [E3].", l)).toEqual([]);
+    expect(checkGrounding("Price is up 50% from the high [E3].", l)[0].reason).toMatch(/sign/);
   });
 });
