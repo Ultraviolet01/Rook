@@ -124,3 +124,51 @@ describe("alertBlockers: one definition for the gate and the pre-screen", () => 
     for (const l of cases) expect(alertBlockers(l).length === 0).toBe(checkVerdict("**Verdict:** Worth watching.", l).length === 0);
   });
 });
+
+describe("alertBlockers agrees with the gate across every combination (review round 7)", () => {
+  const authorities = [
+    { name: "none", m: { mintAuthority: null, freezeAuthority: null } },
+    { name: "mint live", m: { mintAuthority: "M111", freezeAuthority: null } },
+    { name: "freeze live", m: { mintAuthority: null, freezeAuthority: "F111" } },
+    { name: "both live", m: { mintAuthority: "M111", freezeAuthority: "F111" } },
+  ];
+  const extensions: [string, object[]][] = [
+    ["no extensions", []],
+    ["permanent delegate", [{ extension: "permanentDelegate", state: { delegate: "D111" } }]],
+    ["transfer hook", [{ extension: "transferHook", state: { programId: "H111" } }]],
+    ["non-transferable", [{ extension: "nonTransferable", state: {} }]],
+    ["frozen by default", [{ extension: "defaultAccountState", state: { accountState: "frozen" } }]],
+    ["pausable", [{ extension: "pausableConfig", state: { authority: "P111" } }]],
+    ["live transfer-fee authority", [{ extension: "transferFeeConfig", state: { transferFeeConfigAuthority: "T111", newerTransferFee: { transferFeeBasisPoints: 100 } } }]],
+    ["fixed 1% fee (warning only)", [{ extension: "transferFeeConfig", state: { transferFeeConfigAuthority: null, newerTransferFee: { transferFeeBasisPoints: 100 } } }]],
+    ["delegate + hook", [{ extension: "permanentDelegate", state: { delegate: "D111" } }, { extension: "transferHook", state: { programId: "H111" } }]],
+  ];
+  const liquidity: [string, string | null][] = [["no liquidity data", null], ["$10k (fails)", "10000"], ["$250k", "250000"]];
+  const holders: [string, object | null][] = [["no holder data", null], ["top 10 hold 15%", { holders: [{ percentage: "9" }, { percentage: "6" }] }], ["top 10 hold 70% (warning)", { holders: [{ percentage: "40" }, { percentage: "30" }] }]];
+  const verified = [true, false];
+
+  it("no blockers exactly when Worth watching passes the gate, for all 648 cases", () => {
+    let n = 0;
+    for (const v of verified) for (const a of authorities) for (const [, ext] of extensions) for (const [, liq] of liquidity) for (const [, h] of holders) {
+      const l = new EvidenceLedger();
+      if (liq !== null) l.add("onchain_token", "u", { total_reserve_in_usd: liq });
+      if (v) l.add("solana_mint_account", "rpc", { ...a.m, decimals: 6, supply: 1, extensions: ext });
+      if (h) l.add("onchain_top_holders", "u", h);
+      const blocked = alertBlockers(l).length > 0;
+      const refused = checkVerdict("**Verdict:** Worth watching.", l).length > 0;
+      expect({ v, a: a.name, ext, liq, h, blocked }).toEqual({ v, a: a.name, ext, liq, h, blocked: refused });
+      n++;
+    }
+    expect(n).toBe(648);
+  });
+  it("blocks each condition on its own", () => {
+    const base = () => { const l = new EvidenceLedger(); l.add("onchain_token", "u", { total_reserve_in_usd: "250000" }); l.add("onchain_top_holders", "u", { holders: [{ percentage: "9" }] }); return l; };
+    const ok = base(); ok.add("solana_mint_account", "rpc", { mintAuthority: null, freezeAuthority: null, decimals: 6, supply: 1, extensions: [] });
+    expect(alertBlockers(ok)).toEqual([]);
+    expect(alertBlockers(base()).map((b) => b.kind)).toEqual(["unverified"]);
+    for (const [name, ext] of extensions.slice(1, 7)) {
+      const l = base(); l.add("solana_mint_account", "rpc", { mintAuthority: null, freezeAuthority: null, decimals: 6, supply: 1, extensions: ext });
+      expect(alertBlockers(l).length, name).toBeGreaterThan(0);
+    }
+  });
+});

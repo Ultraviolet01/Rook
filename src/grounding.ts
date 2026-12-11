@@ -1,3 +1,4 @@
+import { sameFunction } from "./formula.js";
 import type { EvidenceLedger } from "./evidence.js";
 import { MAX_TOP10_SHARE_PCT, MIN_LIQUIDITY, MIN_LIQUIDITY_FOR_STRONG } from "./verdict.js";
 
@@ -77,7 +78,8 @@ const CONCEPT_WORDS: [string, RegExp][] = [
   ["FDV", /\bFDV\b|fully[\s-]diluted/gi],
   ["liquidity", /\bliquidity\b|\breserves?\b/gi],
   ["volume", /\bvolume\b/gi],
-  ["price", /\bprice\b/gi],
+  // "value at the quoted price is $X": "at ... price" is the basis of a valuation, not what $X is.
+  ["price", /(?<!\bat\s+(?:the\s+)?(?:[\w-]+\s+)?)\bprice\b/gi],
 ];
 /** What a dollar figure is said to be: the label in the same clause, preferring the words right after it ("$1.2M 24h volume"), then right before it ("liquidity of $1.2M"). */
 export function conceptOf(before: string, after = "", words: [string, RegExp][] = CONCEPT_WORDS): { concept: string; fromAfter: number } | null {
@@ -116,7 +118,7 @@ const PCT_WORDS: [string, RegExp][] = [
   ["transfer fee", /\b(?:transfer\s+)?fee\b/gi],
   ["supply", /\b(?:supply|circulating|locked|burned|burnt)\b/gi],
   ["liquidity ratio", /\b(?:liquidity|reserves?)\b/gi],
-  ["price change", /\b(?:price|change|(?<!\bmak(?:e|es|ing)\s|\bmade\s)up(?!\s+to\b)|down|fell|rose|gained|lost|dropped|declined|jumped|climbed)\b/gi],
+  ["price change", /\b(?:(?<!\bat\s+(?:the\s+)?(?:[\w-]+\s+)?)price|change|(?<!\bmak(?:e|es|ing)\s|\bmade\s)up(?!\s+to\b)|down|fell|rose|gained|lost|dropped|declined|jumped|climbed)\b/gi],
 ];
 
 /**
@@ -139,7 +141,7 @@ export function refinePct(concept: string | undefined, before: string, after: st
 
 /** The numbers in one evidence record. A calculate result is "derived"; its inputs keep the path they were read from. */
 export interface CalcInfo { label: string; formula: string; result?: number; inputs: { name: string; ref: string; value?: number }[] }
-export interface EvField { path: string; value: number; derived: boolean; calc?: CalcInfo }
+export interface EvField { path: string; value: number; derived: boolean; calc?: CalcInfo; flip?: -1 | 1 }
 export function evidenceFields(e: { tool: string; data: unknown }): EvField[] {
   if (e.tool === "calculate") {
     const d = e.data as { result?: number; label?: string; formula?: string; inputs?: { name?: string; ref?: string; value?: number }[] };
@@ -154,7 +156,7 @@ export function evidenceFields(e: { tool: string; data: unknown }): EvField[] {
       result: typeof d?.result === "number" ? d.result : undefined,
       inputs: (d?.inputs ?? []).filter((i) => typeof i === "object" && i && i.ref).map((i) => ({ name: String(i.name ?? ""), ref: String(i.ref), value: typeof i.value === "number" ? i.value : undefined })),
     };
-    if (typeof d?.result === "number") out.push({ path: `calc:${d.label ?? ""} [${refs}]`, value: d.result, derived: true, calc });
+    if (typeof d?.result === "number") out.push({ path: `calc:${d.label ?? ""} [${refs}]`, value: d.result, derived: true, calc, flip: orientation(calc) });
     for (const i of d?.inputs ?? []) if (typeof i?.value === "number") out.push({ path: String(i.ref ?? "input"), value: i.value, derived: false });
     return out;
   }
@@ -180,16 +182,19 @@ const DOWN_LABEL = /^calc:[^\[]*\b(?:drop|drawdown|decline|fall|below|down|loss|
  * Whether a calculate result can back a figure labelled with this concept: its label must name the concept,
  * at least one input must be a field of that kind, and a ratio ("a / b", "%", "multiple") can't back a dollar amount.
  */
-export function calcMeans(path: string, re: RegExp, isDollar: boolean, concept = "", calc?: CalcInfo): boolean {
+export function calcMeans(path: string, re: RegExp, isDollar: boolean, concept = "", calc?: CalcInfo, claim = ""): boolean {
   const m = /^calc:(.*) \[(.*)\]$/.exec(path);
   if (!m) return false;
   const [, label, refs] = m;
   const said = `${label} ${label.replace(/[\s-]+/g, "_")}`;
-  if (!re.test(said) || (refs && !re.test(refs))) return false;
+  const allRefs = refs ? refs.split(" ").every((r) => re.test(r)) : false;
+  // Inputs must include a field of that kind; unlabelled OHLCV cells (rows[i][j]) can be any kind, as for raw fields.
+  const refOk = !refs || refs.split(" ").some((r) => re.test(r) || /\]\[\d+\]$/.test(r));
+  if (!(re.test(said) || allRefs) || !refOk) return false;
   // A ratio or multiple can back "3.9%" or "39x", never a dollar amount.
   if (isDollar && /\s\/\s|%|\bratio\b|\bmultiple\b|\bper\b|\bshare\b|\bpct\b|\bpercent/i.test(label)) return false;
   // Records with field references: the formula must actually be the metric the label names.
-  if (calc && calc.inputs.length) return formulaFits(concept, calc);
+  if (calc && calc.inputs.length) return formulaFits(concept, calc, claim);
   return true;
 }
 
@@ -208,48 +213,90 @@ const ATH_REF = /\bath|all_?time_?high/i;
  * divided; a price change needs two price observations; a drop from ATH needs the ATH and a price;
  * a developer share needs the developer's balance and the supply. Every declared input must appear in the formula.
  */
-export function formulaFits(concept: string, calc: CalcInfo): boolean {
+export function formulaFits(concept: string, calc: CalcInfo, claim = ""): boolean {
   const u = used(calc);
   if (u.length !== calc.inputs.length) return false;
-  const has = (re: RegExp) => u.some((i) => re.test(i.ref));
-  const isRatio = /\//.test(calc.formula);
   const label = calc.label;
   const ratioLabel = /\s\/\s|%|\bratio\b|\bmultiple\b|\bper\b|\bshare\b|\bpct\b|\bpercent|\bof\b/i.test(label);
-  if (ratioLabel && (!isRatio || u.length < 2)) return false;
-  const r = calc.result;
-  const vals = (re: RegExp) => u.filter((i) => re.test(i.ref) && typeof i.value === "number");
-  // The checks below recompute the metric from its inputs and compare with the result, so operand order and the
-  // shape of the formula matter: liquidity / market cap, not the reverse; (new - old) / old, not new / old.
-  const close = (x: number) => r !== undefined && Number.isFinite(x) && Math.abs(r - x) <= Math.max(0.01, Math.abs(x) * 0.005);
-  const ratio = (n: number, dnm: number) => dnm !== 0 && (close((n / dnm) * 100) || close(n / dnm));
-  const change = (now: number, then: number) => then !== 0 && close(((now - then) / then) * 100);
-  const distinct = (xs: { ref: string }[]) => new Set(xs.map((x) => x.ref)).size === xs.length;
+  // A share or ratio needs a division, unless its inputs are already percentages ("top 2 hold a + b %").
+  const fromPct = u.length > 0 && u.every((i) => /percent|pct|share|_bps/i.test(i.ref));
+  if (ratioLabel && !fromPct && (!/\//.test(calc.formula) || u.length < 2)) return false;
+  const names = u.map((i) => i.name);
+  // The formula must BE the metric: the same function as its definition, with each operand in its role.
+  const is = (target: (env: Record<string, number>) => number) => sameFunction(calc.formula, names, target);
+  const pct = (n: string, d: string) => is((e) => (e[n] / e[d]) * 100) || is((e) => e[n] / e[d]);
+  const change = (now: string, then: string) => is((e) => ((e[now] - e[then]) / e[then]) * 100);
+  const drop = (now: string, ref: string) => change(now, ref) || is((e) => ((e[ref] - e[now]) / e[ref]) * 100);
+  const pick = (re: RegExp) => u.filter((i) => re.test(i.ref));
   switch (concept) {
     case "liquidity ratio": {
-      const L = vals(LIQ_REF), C = vals(CAP_REF).concat(vals(/volume/i));
-      return L.some((l) => C.some((c) => ratio(l.value!, c.value!)));
+      // Liquidity as a share of market cap and liquidity against volume are different metrics: the denominator
+      // must be the one the claim and the label name.
+      const wantVolume = /\bvolume\b/i.test(label) || (/\bvolume\b/i.test(claim) && !/market\s*cap|mcap|fdv/i.test(claim));
+      const D = pick(wantVolume ? /volume/i : CAP_REF);
+      if (!wantVolume && /\bvolume\b/i.test(label)) return false;
+      return pick(LIQ_REF).some((l) => D.some((d) => pct(l.name, d.name)));
     }
-    case "price change": {
-      const P = vals(PRICE_REF);
-      if (P.length < 2 || !distinct(P)) return false;
-      if (ATH_REF.test(label) || /\bath\b/i.test(label)) {
-        const A = P.filter((i) => ATH_REF.test(i.ref)), N = P.filter((i) => !ATH_REF.test(i.ref));
-        // Below the ATH: (price - ath) / ath, or its size (ath - price) / ath for a label that says "drop".
-        return A.some((a) => N.some((n) => change(n.value!, a.value!) || close(((a.value! - n.value!) / a.value!) * 100)));
-      }
-      return P.some((x) => P.some((y) => x !== y && (change(x.value!, y.value!) || (DOWN_LABEL.test(`calc:${label}`) && close(((y.value! - x.value!) / y.value!) * 100)))));
-    }
+    case "price change":
     case "market cap change": {
-      const C = vals(CAP_REF);
-      return C.length >= 2 && distinct(C) && C.some((x) => C.some((y) => x !== y && change(x.value!, y.value!)));
+      const P = concept === "price change" ? pick(PRICE_REF) : pick(CAP_REF);
+      if (P.length !== 2 || P[0].ref === P[1].ref) return false;
+      const order = chronology(P[0].ref, P[1].ref);
+      if (!order) return false; // can't tell which observation is current: not verifiable
+      const [now, then] = order === 1 ? [P[0], P[1]] : [P[1], P[0]];
+      return ATH_REF.test(then.ref) || /high|peak/i.test(then.ref) ? drop(now.name, then.name) : change(now.name, then.name) || (DOWN_LABEL.test(`calc:${label}`) && drop(now.name, then.name));
     }
-    case "developer holdings": {
-      const D = vals(/developer|deployer|creator|dev_/i), S = vals(/supply/i);
-      return D.some((d) => S.some((sp) => ratio(d.value!, sp.value!)));
-    }
+    case "volume change":
+    case "change":
+      // A change between two observations, in a known order, computed as a change (signed or as the size of a fall).
+      return fromPct || orientation(calc) !== undefined;
+    case "developer holdings":
+      return pick(/developer|deployer|creator|dev_/i).some((d) => pick(/supply/i).some((sp) => pct(d.name, sp.name)));
     default:
       return true;
   }
+}
+
+/**
+ * For a two-observation change, read its direction from the formula, not the label:
+ * (now - then) / then is a signed change (+1); (then - now) / then, or 1 - now / then, is the size of a fall (-1).
+ * Undefined when the formula isn't a change between two observations in a known order.
+ */
+export function orientation(calc: CalcInfo): -1 | 1 | undefined {
+  const u = used(calc);
+  if (u.length !== 2 || u.length !== calc.inputs.length || u[0].ref === u[1].ref) return undefined;
+  const o = chronology(u[0].ref, u[1].ref);
+  if (!o) return undefined;
+  const [now, then] = o === 1 ? [u[0].name, u[1].name] : [u[1].name, u[0].name];
+  const names = u.map((i) => i.name);
+  for (const k of [100, 1]) {
+    if (sameFunction(calc.formula, names, (e) => ((e[now] - e[then]) / e[then]) * k)) return 1;
+    if (sameFunction(calc.formula, names, (e) => ((e[then] - e[now]) / e[then]) * k)) return -1;
+  }
+  return undefined;
+}
+
+/** The role of a price or market-cap observation: a reference point (ATH, high, an earlier value) or the current one. */
+function role(ref: string): { kind: "ref" | "now" | "row"; idx?: number } {
+  if (ATH_REF.test(ref) || /high|peak|ago|prev|previous|\bopen|_open|first|start|initial|launch|_then|old/i.test(ref)) return { kind: "ref" };
+  const row = /\[(\d+)\]\[\d+\]$/.exec(ref);
+  if (row) return { kind: "row", idx: Number(row[1]) };
+  return { kind: "now" };
+}
+
+/**
+ * Which of two observations is the current one: 1 if the first, -1 if the second, null if it can't be told.
+ * Named reference points (ath, high, *_24h_ago, open) are the earlier value; OHLCV rows are newest first,
+ * so a lower row index is later.
+ */
+export function chronology(a: string, b: string): 1 | -1 | null {
+  const x = role(a), y = role(b);
+  if (x.kind === "ref" && y.kind !== "ref") return -1;
+  if (y.kind === "ref" && x.kind !== "ref") return 1;
+  if (x.kind === "row" && y.kind === "row" && x.idx !== y.idx) return x.idx! < y.idx! ? 1 : -1;
+  if (x.kind === "now" && y.kind === "row") return 1;
+  if (y.kind === "now" && x.kind === "row") return -1;
+  return null;
 }
 
 /**
@@ -260,7 +307,7 @@ export function formulaFits(concept: string, calc: CalcInfo): boolean {
 export function matchesSigned(fig: Figure, cands: { value: number; derived: boolean; path?: string }[], dir: -1 | 0 | 1): boolean {
   return cands.some((c) => {
     // A calculation labelled as a fall ("drop from ATH", "close below high") reports its size as a positive number.
-    const flip = c.derived && c.path && DOWN_LABEL.test(c.path) ? -1 : 1;
+    const flip = (c as { flip?: -1 | 1 }).flip ?? (c.derived && c.path && DOWN_LABEL.test(c.path) ? -1 : 1);
     if (dir !== 0 && c.value !== 0 && Math.sign(c.value) * flip !== dir) return false;
     return matches({ ...fig, value: Math.abs(fig.value) }, [c.value]);
   });
@@ -343,7 +390,7 @@ export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingI
       if (!concept) continue;
       const re = (f.isPercent ? PCT_CONCEPTS : CONCEPTS)[concept];
       // Unlabelled rows (price history tuples like [time, price, volume]) can back any label.
-      const pool = fields.filter((x) => (x.derived ? calcMeans(x.path, re, f.text.includes("$"), concept, x.calc) : /\]\[\d+\]$/.test(x.path) || re.test(x.path)));
+      const pool = fields.filter((x) => (x.derived ? calcMeans(x.path, re, f.text.includes("$"), concept, x.calc, line) : /\]\[\d+\]$/.test(x.path) || re.test(x.path)));
       if (!matchesSigned(f, pool, dir)) issues.push({ line: i + 1, figure: f.text, reason: `matches a number in ${ids.join(", ")}, but not a ${concept} field` });
     }
   });
