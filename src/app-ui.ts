@@ -561,7 +561,7 @@ ${researchBtn("Research this token", "primary") || `<p class="m" style="margin-t
 
   const about = m
     ? `<div class="card box"><h3>About</h3><div class="kv2">
-<div><span>Market cap</span><b>${compactUsd(m.marketCap ?? m.fdv)}</b></div><div><span>Liquidity</span><b>${compactUsd(m.liquidity)}</b></div>
+<div><span>Market cap</span><b>${compactUsd(m.marketCap ?? m.fdv)}</b></div><div><span title="CoinGecko total_reserve_in_usd: this token's side of its pools, roughly half of total pool liquidity. Research memos use the full sum of pool reserves.">Liquidity (token side)</span><b>${compactUsd(m.liquidity)}</b></div>
 <div><span>Volume 24h</span><b>${compactUsd(m.volume24h)}</b></div><div><span>Pool age</span><b>${esc((age(m.poolCreatedAt) ?? "–").replace(" old", ""))}</b></div>
 <div><span>Main pool</span><b>${esc(m.dex ? (DEX[m.dex] ?? m.dex) : "–")}</b></div><div><span>Fully diluted value</span><b>${compactUsd(m.fdv)}</b></div></div></div>`
     : "";

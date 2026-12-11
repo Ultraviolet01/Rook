@@ -25,6 +25,20 @@ Built for the CoinGecko API × Superteam **Long Tail** hackathon, AI Agents trac
 
 The deployed agent runs on Claude Haiku 5.5. The scout checks CoinGecko every 2 minutes and researches at most 6 tokens an hour, so alerts are deliberately rare. The **Activity** tab shows that it is working between alerts.
 
+## Verify the live deployment yourself
+
+Each step below checks something you can see on screen. Nothing on this list depends on taking our word for it.
+
+- [ ] **Same release as GitHub.** Open `https://userook.vercel.app/version`. The `commit` it shows should match the latest commit on [`main`](https://github.com/Ultraviolet01/Rook/commits/main).
+- [ ] **Wallet connection.** Open the web app, connect a Solana wallet (Phantom or Solflare) and sign the sign-in message. Signing is free: it is not a transaction.
+- [ ] **Portfolio loading.** The portfolio page lists your SPL tokens with their USD values. Gains are shown only where the on-chain history is complete; see [Wallet PnL limitations](#wallet-pnl-limitations).
+- [ ] **Token research.** Paste a mint address and press **Research**. A memo appears with its checks (authorities, liquidity, holders) and a verdict.
+- [ ] **Activity history.** The activity page lists your research runs and alerts, newest first.
+- [ ] **Telegram linking.** In the web app's Settings, tap **Connect Telegram**. [@rookins_bot](https://t.me/rookins_bot) opens already linked to your account and lists its commands.
+- [ ] **Telegram research.** Send `/check <CA>`. The bot replies with its research steps, then a memo card that links to the same memo the web app shows.
+- [ ] **Approved alert delivery.** Alerts arrive only for tokens that passed every check, so none may arrive during a short test. Each alert links to its memo.
+- [ ] **Memo proof verification.** On a memo page, follow the Solana transaction link. The explorer shows a Memo-program instruction whose text is `rook:v1:<sha256 of the memo>`, signed by `7zuWY2U4tuPRdNgYm9YEcEd9tA4gDVdrRYhhU4LXvQJk`. You can re-check this offline with `rook anchor <memo-dir>`.
+
 ## Screenshots
 
 | | |
@@ -251,6 +265,55 @@ Logs: `fly logs`. The machine never sleeps (`auto_stop_machines = "off"`), becau
 npm test        # grounding check, tools (mocked HTTP/RPC), agent loop (scripted model)
 npm run typecheck
 ```
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Sources
+    CG[CoinGecko API<br/>new pools, trending, OHLCV]
+    RPC[Solana RPC / Helius<br/>mint, holders, wallets]
+  end
+  CG --> T[Triage]
+  T --> P[Pre-screen<br/>no AI: authorities, liquidity, holders]
+  P -- possible alert --> G{AI guard<br/>circuit breaker}
+  P -- otherwise --> W[Waits for a user<br/>to press Research]
+  W --> G
+  G --> A[Claude research loop]
+  A <-->|tools| CG
+  A <-->|tools| RPC
+  A <-->|tools| C[calculate<br/>restricted formula parser]
+  A --> L[Evidence ledger]
+  L --> V[Grounding + verdict gate]
+  V --> M[Memo]
+  M --> S[(SQLite store)]
+  M --> AN[Solana Memo program<br/>rook:v1:sha256 anchor]
+  V -- passed every check --> TG[Telegram bot alerts]
+  S --> WEB[Web app]
+  subgraph Hosting
+    VC[Vercel proxy<br/>userook.vercel.app] --> FLY[Fly.io machine<br/>bot + web + scout]
+  end
+  WEB -.served by.- FLY
+```
+
+## Liquidity methodology
+
+- **What the figure is.** Liquidity is the sum of `reserve_in_usd` over the token's pools that CoinGecko returns. Each value covers both sides of a pool.
+- **It may be incomplete.** CoinGecko returns a limited page of pools and does not index every DEX. The real figure can be higher than Rook's, but it is not counted as higher.
+- **Unknown blocks good verdicts.** If no pool data comes back, liquidity is recorded as *unknown* rather than zero. Unknown is a blocker, so the token cannot get a positive verdict or an alert.
+- **Fallback.** The token-level `total_reserve_in_usd` is used only when there is no pool data. It counts only the token's own side, roughly half a pool's value, so it understates liquidity.
+- **Ratios.** Liquidity ratios, such as liquidity to market cap, name their denominator. The grounding check rejects any claim whose denominator differs from the calculation behind it.
+
+## Wallet PnL limitations
+
+Rook rebuilds cost basis from on-chain history. That history is often incomplete, so an estimate is never presented as a final figure.
+
+- **Missing transactions.** RPC history is fetched up to a limit. Older trades outside that window are missing.
+- **Transfers.** Tokens received by transfer, airdrop or from a CEX have no purchase price, so their cost is *unknown*.
+- **Incomplete swaps.** Multi-hop, aggregator or failed swaps may not parse into a clean in/out pair. Those legs are skipped and the token is marked *history incomplete*.
+- **Historical prices.** A swap paid in a token other than SOL or USDC needs that token's price at the time. If CoinGecko has no price for that moment, the cost stays unknown.
+- **Token-to-token swaps.** These are valued through the historical USD price of the token paid. This is an approximation.
+- **How the app shows it.** A per-token gain appears only when that token's history is complete. Otherwise it shows "history incomplete" or "cost unknown". The portfolio total is labelled an estimate and says what share of holdings it covers.
 
 ## Design notes
 

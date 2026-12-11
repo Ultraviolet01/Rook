@@ -1,4 +1,16 @@
 import { friendly } from "./ai-guard.js";
+import { fileURLToPath } from "node:url";
+import { readFileSync as readRelease } from "node:fs";
+
+/** The deployed release: VERSION (written by the deploy, "<commit> <iso time>") next to src/, else ROOK_COMMIT, else "dev". */
+const RELEASE = (() => {
+  try {
+    const [commit, builtAt] = readRelease(fileURLToPath(new URL("../VERSION", import.meta.url)), "utf8").trim().split(/\s+/);
+    return { commit, builtAt: builtAt ?? null, repo: "https://github.com/Ultraviolet01/Rook" };
+  } catch {
+    return { commit: process.env.ROOK_COMMIT ?? "dev", builtAt: null, repo: "https://github.com/Ultraviolet01/Rook" };
+  }
+})();
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -216,6 +228,8 @@ export function createWeb(d: WebDeps): Server {
     const path = url.pathname;
 
     if (req.method === "GET" && path === "/health") return json(res, 200, { ok: true });
+    // Which release is running: the git commit baked into the image at deploy time (compare with GitHub main).
+    if (req.method === "GET" && path === "/version") return json(res, 200, RELEASE);
 
     if (req.method === "GET" && path === "/") {
       return send(res, 200, landingPage({ botUrl: d.botUrl }));

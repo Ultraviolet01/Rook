@@ -375,7 +375,7 @@ ${banner}
 <div class="label sec">Market</div>
 <div class="stats">
   ${stat("Market cap", f.marketCap, compactUsd)}
-  ${stat("Liquidity", f.liquidity, compactUsd)}
+  ${stat(`<abbr title="Sum of the reserves of the pools CoinGecko returns, both sides of each pool. It may miss pools; unknown liquidity blocks a positive verdict.">Liquidity</abbr>`, f.liquidity, compactUsd)}
   ${stat("Volume 24h", f.volume24h, compactUsd, "", "tint t-violet")}
   ${stat("Buyers sampled", f.uniqueBuyers, (n) => (n === null ? "–" : String(n)))}
   ${stat("Deployer holds", f.deployerHoldPct, (n) => pct(n))}

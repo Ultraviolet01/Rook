@@ -245,3 +245,14 @@ describe("research from the app", () => {
     expect(calls).toBe(3);
   });
 });
+
+describe("web: release", () => {
+  it("reports the running commit at /version", async () => {
+    const { base } = await start();
+    const r = await fetch(base + "/version");
+    expect(r.status).toBe(200);
+    const b = (await r.json()) as any;
+    expect(typeof b.commit).toBe("string");
+    expect(b.repo).toContain("github.com/Ultraviolet01/Rook");
+  });
+});
