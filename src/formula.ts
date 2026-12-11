@@ -189,7 +189,33 @@ function factorsOf(n: Node): string[] {
   if (n.t === "bin" && n.op === "*") return [...factorsOf(n.l), ...factorsOf(n.r)];
   if (n.t === "bin" && n.op === "/") return factorsOf(n.l);
   const r = toRat(n);
-  return pzero(r.num) ? ["0"] : [canonical(r.num)];
+  return pzero(r.num) ? ["0"] : splitCommon(r.num);
+}
+
+/**
+ * Pull out operands common to every term, so "a*b + a*c" gives the factors a and b + c, the same as "a * (b + c)".
+ * This is not full polynomial factorisation: "a*a - b*b" stays one factor and won't match "(a - b) * (a + b)".
+ * Those cases are rejected (a false negative, never a false accept); Rook's metric definitions and the agent's
+ * formulas use plain products and quotients of fields, where this split is enough.
+ */
+function splitCommon(p: Poly): string[] {
+  const terms = [...p.keys()].map((k) => (k ? k.split("*") : []));
+  const count = (t: string[], v: string) => t.filter((x) => x === v).length;
+  const common: string[] = [];
+  for (const v of new Set(terms.flat())) {
+    const m = Math.min(...terms.map((t) => count(t, v)));
+    if (m > 0) common.push(v); // a repeated factor (a*a) is still the one factor a
+  }
+  if (!common.length) return [canonical(p)];
+  const rest: Poly = new Map();
+  for (const [k, c] of p) {
+    const t = k ? k.split("*") : [];
+    for (const v of common) { const m = Math.min(...terms.map((x) => count(x, v))); for (let i = 0; i < m; i++) t.splice(t.indexOf(v), 1); }
+    rest.set(t.sort().join("*"), c);
+  }
+  const restKeys = [...rest.keys()];
+  // What's left is a constant when p was a single monomial (a*b): just the operands.
+  return restKeys.length === 1 && restKeys[0] === "" ? common : [...common, canonical(rest)];
 }
 /** A polynomial up to a constant multiple: scale so the first monomial (in key order) has coefficient 1. */
 function canonical(p: Poly): string {

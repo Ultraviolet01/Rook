@@ -211,3 +211,17 @@ describe("review round 12: domains must match in both directions", () => {
     expect(equivalent("a / b / c", "a / (b * c)")).toBe(true); // same divisors both ways
   });
 });
+
+describe("review round 13: common factors in a denominator", () => {
+  it("treats a*b + a*c the same as a * (b + c)", () => {
+    expect(equivalent("d / (a*b + a*c)", "d / (a * (b + c))")).toBe(true);
+    expect(equivalent("d / (a * (b + c))", "d / (a*b + a*c)")).toBe(true);
+    expect(equivalent("d / (a*b)", "d / (a * b)")).toBe(true);
+    expect(equivalent("d / (a*a*b + a*b*c)", "d / (a * b * (a + c))")).toBe(true);
+  });
+  it("still rejects what it can't factor: a known false negative, never a false accept", () => {
+    expect(equivalent("d / (a*a - b*b)", "d / ((a - b) * (a + b))")).toBe(false);
+    // and a real domain difference is still caught
+    expect(equivalent("d / (a*b + a*c)", "d / (b + c)")).toBe(false);
+  });
+});
