@@ -70,6 +70,7 @@ export function dropReason(r: string | null): string {
   if (/^1h volume/.test(r)) return "Too little volume in the last hour";
   if (/too old/.test(r)) return "Too old for the new-token feed";
   if (/researched/.test(r)) return "Researched recently";
+  if (/^buyer count unavailable/.test(r)) return "No buyer data, so wash trading can't be ruled out";
   return r.charAt(0).toUpperCase() + r.slice(1);
 }
 

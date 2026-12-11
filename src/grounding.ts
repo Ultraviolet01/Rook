@@ -64,6 +64,46 @@ export function extractFigures(line: string): Figure[] {
   return out;
 }
 
+/** What a figure is said to be, from the words just before it, and the evidence field names that can back it. */
+const CONCEPTS: Record<string, RegExp> = {
+  "market cap": /market_?cap|mcap/i,
+  FDV: /fdv|fully_?diluted/i,
+  liquidity: /reserve|liquidity/i,
+  volume: /volume/i,
+  price: /price|high|low|open|close|ath|atl/i,
+};
+const CONCEPT_WORDS: [string, RegExp][] = [
+  ["market cap", /market\s*cap/gi],
+  ["FDV", /\bFDV\b|fully[\s-]diluted/gi],
+  ["liquidity", /\bliquidity\b|\breserves?\b/gi],
+  ["volume", /\bvolume\b/gi],
+  ["price", /\bprice\b/gi],
+];
+/** What a dollar figure is said to be: the label in the same clause, preferring the words right after it ("$1.2M 24h volume"), then right before it ("liquidity of $1.2M"). */
+export function conceptOf(before: string, after = ""): { concept: string; fromAfter: number } | null {
+  const first = (text: string, pickLast: boolean) => {
+    let best: { name: string; end: number } | null = null, pos = pickLast ? -1 : Infinity;
+    for (const [name, re] of CONCEPT_WORDS) for (const m of text.matchAll(re)) if (pickLast ? m.index! > pos : m.index! < pos) { pos = m.index!; best = { name, end: m.index! + m[0].length }; }
+    return best;
+  };
+  const next = after.split(/[,;.()\[]|\band\b|\bvs\.?\b|\$/)[0].slice(0, 30);
+  const n = first(next, false);
+  // Only a label right after the figure ("$1.04M 24h volume"), not one reached through "with", "of", "at"...
+  const gap = n ? next.slice(0, n.end).replace(/(market\s*cap|fdv|fully[\s-]diluted|liquidity|reserves?|volume|price|all[\s-]time\s+high|high|ath)\s*$/i, "") : "";
+  if (n && gap.length <= 14 && !/\b(with|of|at|for|from|to|than|below|above|vs|versus|on|in)\b/i.test(gap)) return { concept: n.name, fromAfter: n.end };
+  const p = first(before.split(/[,;:\]]|\band\b/).at(-1)!.slice(-40), true);
+  return p ? { concept: p.name, fromAfter: -1 } : null;
+}
+
+/** Every number inside a JSON value with the path of keys that leads to it. */
+export function fieldsIn(data: unknown, path = "", acc: { path: string; value: number }[] = []): { path: string; value: number }[] {
+  if (typeof data === "number") acc.push({ path, value: data });
+  else if (typeof data === "string" && data.trim() !== "" && Number.isFinite(Number(data))) acc.push({ path, value: Number(data) });
+  else if (Array.isArray(data)) data.forEach((d, i) => fieldsIn(d, `${path}[${i}]`, acc));
+  else if (data && typeof data === "object") for (const [k, v] of Object.entries(data)) fieldsIn(v, path ? `${path}.${k}` : k, acc);
+  return acc;
+}
+
 /** Every number anywhere inside a JSON value, including numeric strings. */
 export function numbersIn(data: unknown, acc: number[] = []): number[] {
   if (typeof data === "number" && Number.isFinite(data)) acc.push(data);
@@ -107,10 +147,30 @@ export function checkGrounding(memo: string, ledger: EvidenceLedger): GroundingI
       issues.push({ line: i + 1, figure: claims[0].text, reason: "figure with no citation" });
       return;
     }
-    const pool = ids.flatMap((id) => (ledger.get(id) ? numbersIn(ledger.get(id)!.data) : []));
+    const cited = ids.map((id) => ledger.get(id)).filter((e) => e !== undefined);
+    const fields = cited.flatMap((e) => fieldsIn(e.data).map((f) => ({ ...f, derived: e.tool === "calculate" })));
+    let from = 0;
     for (const f of figures) {
+      const text = f.text.replace(/[,.]+$/, "");
+      const at = line.indexOf(text, from);
+      // Words between figures that already labelled the previous one ("$3.18B market cap at $1,463") don't label this one.
+      const before = at >= 0 ? line.slice(from, at) : "";
+      const after = at >= 0 ? line.slice(at + text.length) : "";
+      const c = at >= 0 && text.includes("$") ? conceptOf(before, after) : null;
+      if (at >= 0) from = at + text.length + (c && c.fromAfter >= 0 ? c.fromAfter : 0);
       if (isRuleFigure(f)) continue;
-      if (!matches(f, pool)) issues.push({ line: i + 1, figure: f.text, reason: `not found in cited evidence ${ids.join(", ")}` });
+      if (!matches(f, fields.map((x) => x.value))) {
+        issues.push({ line: i + 1, figure: f.text, reason: `not found in cited evidence ${ids.join(", ")}` });
+        continue;
+      }
+      // Field-level check: a figure labelled "liquidity" must match a liquidity field, not any number in the record.
+      // Results of calculate are derived and traceable to their named inputs, so they count for any label.
+      // Dollar amounts only: a percentage usually describes a relation ("below its peak"), not one field.
+      const concept = c?.concept;
+      if (!concept) continue;
+      // Unlabelled rows (price history tuples like [time, price, volume]) can back any label.
+      const pool = fields.filter((x) => x.derived || /\]\[\d+\]$/.test(x.path) || CONCEPTS[concept].test(x.path)).map((x) => x.value);
+      if (!matches(f, pool)) issues.push({ line: i + 1, figure: f.text, reason: `matches a number in ${ids.join(", ")}, but not a ${concept} field` });
     }
   });
   return issues;

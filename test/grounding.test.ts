@@ -70,3 +70,25 @@ describe("grounding: rules and units seen in live runs", () => {
     expect(checkGrounding("A 1% fee applies to every transfer [E1].", l)).toEqual([]);
   });
 });
+
+describe("field-level grounding", () => {
+  const l = () => {
+    const x = new EvidenceLedger();
+    x.add("onchain_token_pools", "u", [{ reserve_usd: "1396517.66", volume_usd_24h: "1037725.95", base_token_price_usd: "0.2009" }]);
+    x.add("coingecko_price_history", "u", { daily: [[1765000000, 0.21, 318347]] });
+    return x;
+  };
+  it("rejects a figure that only matches a different field", () => {
+    const issues = checkGrounding("- Liquidity is $1.04M [E1]", l());
+    expect(issues).toHaveLength(1);
+    expect(issues[0].reason).toMatch(/not a liquidity field/);
+  });
+  it("accepts labels before or after the figure, and keeps them to their own figure", () => {
+    expect(checkGrounding("- Largest pool: $1.40M reserve and $1.04M 24h volume [E1]", l())).toEqual([]);
+    expect(checkGrounding("- Liquidity $1.40M, 24h volume $1.04M, price $0.2009 [E1]", l())).toEqual([]);
+    expect(checkGrounding("- $1.04M 24h volume at $0.2009 [E1]", l())).toEqual([]);
+  });
+  it("lets unlabelled history rows and calculate results back any label", () => {
+    expect(checkGrounding("- Daily volume was $318,347 on Dec 8 [E2]", l())).toEqual([]);
+  });
+});

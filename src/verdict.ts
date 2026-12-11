@@ -51,6 +51,21 @@ export function top10SharePct(ledger: EvidenceLedger): number | null {
 export type CheckStatus = "pass" | "warn" | "fail" | "unknown";
 export interface Check { id: string; label: string; status: CheckStatus; detail: string }
 
+/**
+ * Fallback when CoinGecko's holder list is missing: Solana's largest token accounts.
+ * Accounts aren't wallets (one owner can hold several, and pool vaults are large accounts),
+ * so this can raise a warning but never counts as a pass.
+ */
+function holdersFromAccounts(ledger: EvidenceLedger): Check {
+  const d = ledger.all().filter((e) => e.tool === "solana_largest_accounts").at(-1)?.data as { top10PctOfSupply?: number | null } | undefined;
+  const pct = typeof d?.top10PctOfSupply === "number" ? Math.round(d.top10PctOfSupply * 10) / 10 : null;
+  const label = `top 10 wallets hold at most ${MAX_TOP10_SHARE_PCT}%`;
+  if (pct === null) return { id: "holders", label, status: "unknown", detail: "holder data unavailable" };
+  return pct > MAX_TOP10_SHARE_PCT
+    ? { id: "holders", label, status: "warn", detail: `top 10 token accounts hold ${pct}% (accounts, not wallets; may include pool vaults)` }
+    : { id: "holders", label, status: "unknown", detail: `top 10 token accounts hold ${pct}%; wallet owners not resolved, so not counted as a pass` };
+}
+
 /** The checklist shown with every verdict ("4 of 5 checks passed"). Unknown means unverified, never safe. */
 export function runChecks(ledger: EvidenceLedger): Check[] {
   const f = securityFacts(ledger);
@@ -83,12 +98,9 @@ export function runChecks(ledger: EvidenceLedger): Check[] {
       status: f.liquidityUsd === null ? "unknown" : f.liquidityUsd >= MIN_LIQUIDITY ? "pass" : "fail",
       detail: f.liquidityUsd === null ? "liquidity not fetched" : `$${Math.round(f.liquidityUsd).toLocaleString("en-US")} liquidity`,
     },
-    {
-      id: "holders",
-      label: `top 10 wallets hold at most ${MAX_TOP10_SHARE_PCT}%`,
-      status: top10 === null ? "unknown" : top10 <= MAX_TOP10_SHARE_PCT ? "pass" : "warn",
-      detail: top10 === null ? "holder data unavailable" : `top 10 wallets hold ${top10}%`,
-    },
+    top10 !== null
+      ? { id: "holders", label: `top 10 wallets hold at most ${MAX_TOP10_SHARE_PCT}%`, status: top10 <= MAX_TOP10_SHARE_PCT ? "pass" : "warn", detail: `top 10 wallets hold ${top10}%` }
+      : holdersFromAccounts(ledger),
   ];
 }
 

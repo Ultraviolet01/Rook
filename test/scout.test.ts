@@ -34,6 +34,11 @@ describe("triage", () => {
     expect(d.passed).toBe(false);
     expect(d.reasons.join(" ")).toMatch(/272 trades per buyer in 1h looks like wash trading/);
   });
+  it("doesn't research a token whose buyer count is missing", () => {
+    const d = evaluate({ ...cands()[0], buyersH1: null }, DEFAULT_RULES, fresh);
+    expect(d.passed).toBe(false);
+    expect(d.reasons.join(" ")).toMatch(/buyer count unavailable/);
+  });
   it("rejects thin liquidity with the failing rule", () => {
     const d = evaluate(cands()[1], DEFAULT_RULES, fresh);
     expect(d.passed).toBe(false);

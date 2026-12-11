@@ -59,14 +59,21 @@ describe("tools", () => {
     expect(r.content).toMatch(/HTTP 404/);
   });
 
-  it("calculate needs real evidence ids and only does arithmetic", async () => {
+  it("calculate reads its inputs from the evidence, never from typed numbers", async () => {
     const { d } = deps({});
-    expect((await runTool("calculate", { expression: "1+1", label: "x", inputs: ["E1"] }, d)).isError).toBe(true);
-    d.ledger.add("x", "s", { a: 1 });
-    const ok = await runTool("calculate", { expression: "(1520000 / 48000000) * 100", label: "liq %", inputs: ["E1"] }, d);
-    expect(JSON.parse(ok.content).data.result).toBeCloseTo(3.1667, 3);
+    expect((await runTool("calculate", { formula: "a + 1", label: "x", operands: [{ name: "a", ref: "E1.a" }] }, d)).isError).toBe(true);
+    d.ledger.add("x", "s", { pools: [{ reserve_usd: "1520000" }], market: { cap: 48000000 } });
+    const ok = await runTool("calculate", { formula: "(a / b) * 100", label: "liq %", operands: [{ name: "a", ref: "E1.pools[0].reserve_usd" }, { name: "b", ref: "E1.market.cap" }] }, d);
+    const data = JSON.parse(ok.content).data;
+    expect(data.result).toBeCloseTo(3.1667, 3);
+    expect(data.inputs[0]).toMatchObject({ ref: "E1.pools[0].reserve_usd", value: 1520000 });
+    // a made-up number in the formula is refused
+    const typed = await runTool("calculate", { formula: "a / 48000000", label: "x", operands: [{ name: "a", ref: "E1.pools[0].reserve_usd" }] }, d);
+    expect(typed).toMatchObject({ isError: true }); expect(typed.content).toMatch(/isn't allowed/);
+    // a path that isn't a number is refused
+    expect((await runTool("calculate", { formula: "a", label: "x", operands: [{ name: "a", ref: "E1.pools" }] }, d)).isError).toBe(true);
+    expect((await runTool("calculate", { formula: "a * b", label: "x", operands: [{ name: "a", ref: "E1.market.cap" }] }, d)).isError).toBe(true);
     expect(() => safeArithmetic("process.exit()")).toThrow();
-    expect(() => safeArithmetic("1e3 + 2")).not.toThrow();
   });
 
   it("technical_signals falls back to hourly candles for young pools", async () => {

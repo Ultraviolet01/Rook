@@ -79,7 +79,9 @@ export function evaluate(c: Candidate, rules: TriageRules, ctx: TriageContext): 
 
   check(c.liquidityUsd >= rules.minLiquidityUsd, `liquidity ${usd(c.liquidityUsd)}`, `liquidity ${usd(c.liquidityUsd)} < ${usd(rules.minLiquidityUsd)}`);
   check(c.txH1 >= rules.minTxH1, `${c.txH1} trades in 1h`, `only ${c.txH1} trades in 1h`);
-  if (c.buyersH1 !== null) check(c.buyersH1 >= rules.minBuyersH1, `${c.buyersH1} buyers in 1h`, `only ${c.buyersH1} buyers in 1h`);
+  // No buyer count means the buyer and wash-trading checks can't run: don't spend research on it.
+  if (c.buyersH1 === null) check(false, "", "buyer count unavailable (can't rule out wash trading)");
+  else check(c.buyersH1 >= rules.minBuyersH1, `${c.buyersH1} buyers in 1h`, `only ${c.buyersH1} buyers in 1h`);
   if (c.buyersH1 !== null && c.buyersH1 > 0) {
     const perBuyer = Math.round((c.txH1 / c.buyersH1) * 10) / 10;
     check(perBuyer <= rules.maxTradesPerBuyer, `${perBuyer} trades per buyer`, `${perBuyer} trades per buyer in 1h looks like wash trading`);

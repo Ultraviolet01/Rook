@@ -91,3 +91,15 @@ describe("computeSignals", () => {
     expect(computeSignals([], "day")).toBeNull();
   });
 });
+
+describe("holder fallback from Solana token accounts", () => {
+  it("can warn but never pass, and says it counts accounts, not wallets", async () => {
+    const { EvidenceLedger } = await import("../src/evidence.js");
+    const { runChecks } = await import("../src/verdict.js");
+    const hi = new EvidenceLedger(); hi.add("solana_largest_accounts", "rpc", { top10PctOfSupply: 61.24 });
+    const h1 = runChecks(hi).find((c) => c.id === "holders")!;
+    expect(h1).toMatchObject({ status: "warn" }); expect(h1.detail).toMatch(/accounts, not wallets/);
+    const lo = new EvidenceLedger(); lo.add("solana_largest_accounts", "rpc", { top10PctOfSupply: 12.3 });
+    expect(runChecks(lo).find((c) => c.id === "holders")).toMatchObject({ status: "unknown" });
+  });
+});

@@ -2,7 +2,7 @@
 
 **A Solana research agent that won't alert you until every number checks out.**
 
-Rook watches CoinGecko for new Solana launches and long-tail tokens gaining traction. It decides on its own which ones deserve a closer look, researches them with Claude, and writes a short memo where every figure cites its source. Code checks each figure against that source before anything is sent. Only memos that pass reach your Telegram, each with a fingerprint anchored on Solana.
+Rook watches CoinGecko for new Solana launches and long-tail tokens gaining traction. It decides on its own which ones deserve a closer look, researches them with Claude, and writes a short memo where every figure cites its source. Code checks each figure against that source before anything is sent. Only memos that pass reach your Telegram. Each one's fingerprint is then written to Solana, and the alert says "fingerprint recorded on Solana" only when that transaction actually succeeded.
 
 Built for the CoinGecko API × Superteam **Long Tail** hackathon, AI Agents track.
 
@@ -14,7 +14,7 @@ Built for the CoinGecko API × Superteam **Long Tail** hackathon, AI Agents trac
 | **Telegram bot** | [@rookins_bot](https://t.me/rookins_bot) |
 | **Code** | this repo, `main` branch |
 
-1. **Web app.** Open https://userook.vercel.app and tap **Start watching**. Connect Phantom, Solflare or Backpack; you only sign a message, never a transaction. Rook asks before it reads your wallet, then shows:
+1. **Web app.** Open https://userook.vercel.app and tap **Start watching**. Tap **Connect wallet** and pick yours from the list (Phantom, Solflare, Backpack, Coinbase, Trust, OKX, Glow, or any Wallet Standard wallet); you only sign a message, never a transaction. Rook asks before it reads your wallet, then shows:
    - **Portfolio**: your holdings with value, 24h change and **unrealized profit**. Rook works out cost basis from your own on-chain buys.
    - **Token page**: tap a holding for its chart, your position and Rook's research. If the token has no memo yet, press **Research this token**.
    - **Alerts**: approved memos for the verdicts you chose.
@@ -24,6 +24,28 @@ Built for the CoinGecko API × Superteam **Long Tail** hackathon, AI Agents trac
 3. **Proof.** Open any memo's **/proof** page. It recomputes the memo's SHA-256 and checks it against the Solana devnet transaction that recorded it.
 
 The deployed agent runs on Claude Haiku 5.5. The scout checks CoinGecko every 2 minutes and researches at most 6 tokens an hour, so alerts are deliberately rare. The **Activity** tab shows that it is working between alerts.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Portfolio: real holdings, value and profit traced from on-chain swaps](docs/screenshots/portfolio.png) | ![Token page: the agent's decision and Rook's research on a token you hold](docs/screenshots/token-research.png) |
+| **Portfolio.** Balances from Solana, prices from CoinGecko, cost traced from the wallet's own swaps. | **Token page.** Why the agent approved, dropped or held the token, and its research. |
+| ![Memo: verdict, safety checks, every figure cited](docs/screenshots/memo.png) | ![Proof: the memo's fingerprint checked against Solana devnet](docs/screenshots/proof.png) |
+| **Memo.** Verdict and checks; every figure links to the evidence it came from. | **Proof.** The memo's SHA-256 recomputed and found in a finalized Solana devnet transaction. |
+
+All four are from the running app on real data (a public trader's wallet and memos Rook wrote on 10–11 December 2026).
+
+## Built during the hackathon
+
+Everything in this repository was written for Long Tail, starting 1 December 2026; it is not an existing project. The commit history starts on 9 December 2026 (43 commits by 11 December). Built in that window:
+
+- The research agent, its CoinGecko and Solana tools, the evidence ledger and the grounding check.
+- The scout: new-launch, trending and rising-pool feeds, rule-based triage and the research budget.
+- The verdict gate and repair pass, and Solana devnet anchoring with `rook verify`.
+- The Telegram bot (alerts, `/check`, watchlist, holdings watch, quiet hours) and the website-first linking.
+- The web app: Sign in with Solana and wallet picker, portfolio with traced cost basis, token pages, alerts, agent activity, memo and proof pages.
+- Deployment on Fly.io with Vercel in front.
 
 ## What makes it different
 
@@ -49,8 +71,8 @@ Agents that talk about tokens make numbers up. Rook is built so that it can't do
 
 1. **Evidence ledger.** Every tool result gets an id (E1, E2, ...) and its exact source URL or RPC call.
 2. **Citations required.** The agent must end every line that states a figure with the ids it used.
-3. **Derived numbers are tools too.** Ratios and percentages go through a `calculate` tool, so they're in the ledger as well.
-4. **Grounding check.** Rook parses every figure in the memo (`$1.23B`, `41.3%`, `48.2M`) and checks it against the numbers in the evidence it cites, allowing only the rounding its display precision implies. If anything fails, the agent gets one repair pass with the exact failing lines. Any figure still unverified is printed at the bottom of the memo.
+3. **Derived numbers are tools too.** Ratios and percentages go through a `calculate` tool. The model names each input by its evidence field (`E5.pools[0].reserve_usd`) and Rook reads the value itself; a formula may not contain any other number except unit constants (1, 24, 60, 100, 1000, 365). The result and its resolved inputs go into the ledger.
+4. **Grounding check.** Rook parses every figure in the memo (`$1.23B`, `41.3%`, `48.2M`) and checks it against the numbers in the evidence it cites, allowing only the rounding its display precision implies. A dollar figure labelled as price, liquidity, volume, market cap or FDV must match a field of that kind (`reserve_usd` for liquidity, `volume_usd` for volume, and so on), not just any number in the record. If anything fails, the agent gets one repair pass with the exact failing lines. Any figure still unverified is printed at the bottom of the memo.
 5. **Verdict gate.** The memo must end in one of four labels: *Strong early signals*, *Worth watching*, *Interesting but wait* or *High risk*. Code enforces hard rules from the fetched evidence: authorities must be verified on Solana; a live mint or freeze authority can never be rated *Strong early signals* or *Worth watching*; *Strong early signals* needs at least $50,000 of verified liquidity. A memo is approved only if it is grounded and passes every rule (`src/verdict.ts`).
 6. **On-chain receipt (optional).** `--anchor` writes `rook:v1:<sha256 of memo + evidence>` to Solana with the Memo program. `rook verify <dir>` recomputes the hash and checks it against the transaction.
 
@@ -80,12 +102,12 @@ The API key is sent as a header, so it never appears in the cited source URLs or
 - **Wallet sign-in.** Sign In With Solana: the user signs a plain-text message and the server checks the Ed25519 signature. No transaction is ever requested.
 - **Balances and profit.** Holdings come from `getBalance` and `getTokenAccountsByOwner`. Cost basis comes from the wallet's own swaps (`getSignaturesForAddress` and `getTransaction`, from pre- and post-token balances). SOL, WSOL and USDC/USDT payments are valued at the time of the trade, and token-for-token swaps at the pool's hourly candle from CoinGecko. Profit is unrealized, average-cost.
 - **RPC failover.** `SOLANA_RPC_URL` takes several endpoints. Rook moves past one that is rate-limited or down, and memos cite the provider's address, never its key.
-- **Independent on-chain checks.** `solana_mint_account` reads the mint account over Solana JSON-RPC (`getAccountInfo`) for mint authority, freeze authority, supply, decimals, token program and Token-2022 extensions. The agent compares these with CoinGecko's security fields and says whether they agree. `solana_largest_accounts` (`getTokenLargestAccounts`) is the fallback for holder concentration.
+- **Independent on-chain checks.** `solana_mint_account` reads the mint account over Solana JSON-RPC (`getAccountInfo`) for mint authority, freeze authority, supply, decimals, token program and Token-2022 extensions. The agent compares these with CoinGecko's security fields and says whether they agree. `solana_largest_accounts` (`getTokenLargestAccounts`) is the fallback for holder concentration. Token accounts aren't wallets (one owner can hold several, and pool vaults are large accounts), so this fallback can raise a concentration warning but never counts as a pass.
 - **Memo receipts.** With `--anchor`, the memo's hash is signed and written to Solana via the Memo program (devnet by default). `rook verify` checks it against the chain.
 
 ## Setup
 
-Requires Node 20+.
+Requires Node 22.13+ (Rook uses the built-in `node:sqlite`).
 
 ```bash
 git clone https://github.com/Ultraviolet01/Rook && cd Rook
@@ -123,7 +145,7 @@ npm start -- scout --research          # keep running, one cycle every 60s (insi
 Each cycle:
 
 1. **Watch.** Pulls `/onchain/networks/solana/new_pools` and `/onchain/networks/solana/trending_pools` (1h), and `/onchain/pools/megafilter` for older Solana pools (72h+, $15k+ liquidity, $20k+ 24h volume) sorted by 1h price gain, so an older token waking up is seen before it trends.
-2. **Triage (plain rules, no AI).** New launches need at least 30 minutes of age, $15k liquidity, 40 trades and 15 buyers in the last hour. Older tokens also need real traction: on CoinGecko trending, or last hour's volume at least 3x the 24h hourly average, with $20k+ hourly volume. A token researched in the last 24h is skipped, and at most 6 tokens are researched per hour, highest score first; one of those slots goes to the best older token found by the rising-pools feed, if any passes. The thresholds are in `src/triage.ts`.
+2. **Triage (plain rules, no AI).** New launches need at least 30 minutes of age, $15k liquidity, 40 trades and 15 buyers in the last hour. A pool with no buyer count is not researched, because the buyer and wash-trading checks can't run on it. Older tokens also need real traction: on CoinGecko trending, or last hour's volume at least 3x the 24h hourly average, with $20k+ hourly volume. A token researched in the last 24h is skipped, and at most 6 tokens are researched per hour, highest score first; one of those slots goes to the best older token found by the rising-pools feed, if any passes. The thresholds are in `src/triage.ts`.
 3. **Research.** Selected tokens go through the same grounded research agent, told why the scout flagged them.
 
 Every sighting, triage decision (with its reasons) and research run is kept in SQLite at `data/rook.db` (set `ROOK_DB` to move it).
@@ -220,7 +242,7 @@ npm run typecheck
 - Model: Claude Haiku 5.5 by default, with adaptive thinking, in a self-hosted tool loop (`src/agent.ts`) so judges can run it locally from this README. Set `ROOK_MODEL` to use another model (Sonnet and Opus also get server-side refusal fallback).
 - Tool inputs are validated with Zod before any request; Solana addresses must be base58.
 - API errors come back to the agent as tool errors, so it records a data gap and carries on instead of guessing.
-- `calculate` accepts arithmetic only, and only with evidence ids that exist.
+- `calculate` reads its inputs from named evidence fields and refuses any typed-in number other than unit constants.
 
 ## Layout
 

@@ -131,6 +131,24 @@ function truncate(data: unknown): unknown {
   return { truncated: true, note: `Result cut to ${MAX_RESULT_CHARS} chars`, partial_json: s.slice(0, MAX_RESULT_CHARS) };
 }
 
+/** Literal numbers a calculate formula may contain: unit conversions only. Every other number must come from the evidence. */
+const CONSTANTS = new Set([1, 24, 60, 100, 1000, 365]);
+
+/** Read a number from the evidence by reference, e.g. "E3.pools[0].reserve_usd". Numeric strings count. */
+export function resolveRef(ledger: ToolDeps["ledger"], ref: string): number {
+  const m = ref.match(/^(E\d+)(.*)$/);
+  const ev = m ? ledger.get(m[1]) : undefined;
+  if (!m || !ev) throw new Error(`unknown evidence id in ${ref}`);
+  let cur: unknown = ev.data;
+  for (const [, key, idx] of m[2].matchAll(/\.([A-Za-z0-9_]+)|\[(\d+)\]/g)) {
+    if (cur === null || typeof cur !== "object") throw new Error(`${ref}: nothing at that path`);
+    cur = key !== undefined ? (cur as Record<string, unknown>)[key] : (cur as unknown[])[Number(idx)];
+  }
+  const n = typeof cur === "number" ? cur : typeof cur === "string" && cur.trim() !== "" ? Number(cur) : NaN;
+  if (!Number.isFinite(n)) throw new Error(`${ref} is not a number in the evidence`);
+  return n;
+}
+
 /** Evaluate arithmetic only: digits, operators, parentheses, whitespace. No identifiers ever reach eval. */
 export function safeArithmetic(expr: string): number {
   if (!/^[\d\s.+\-*/()eE]+$/.test(expr) || /[eE][^\d+\-]/.test(expr)) throw new Error("only numbers and + - * / ( ) are allowed");
@@ -346,22 +364,40 @@ export const TOOLS = [
   }),
   def({
     name: "calculate",
-    description: "Compute a derived figure (ratio, percentage, difference) from numbers already in the evidence. Recorded as evidence so the figure is traceable. Always use this instead of mental arithmetic.",
-    schema: z.object({ expression: z.string().min(1).max(200), label: z.string().min(1).max(120), inputs: z.array(z.string().regex(/^E\d+$/)).min(1) }),
+    description: "Compute a derived figure (ratio, percentage, difference) from values already in the evidence. You name each input by its evidence field (e.g. E3.pools[0].reserve_usd); Rook reads the value itself, so the inputs can't be typed in. Recorded as evidence. Always use this instead of mental arithmetic.",
+    schema: z.object({
+      formula: z.string().min(1).max(200),
+      label: z.string().min(1).max(120),
+      operands: z.array(z.object({ name: z.string().regex(/^[a-h]$/), ref: z.string().regex(/^E\d+(\.[A-Za-z0-9_]+|\[\d+\])+$/).max(160) })).min(1).max(8),
+    }),
     jsonSchema: {
       type: "object",
       properties: {
-        expression: { type: "string", description: "Arithmetic only, e.g. '(1520000 / 48000000) * 100'" },
+        formula: { type: "string", description: "Arithmetic over operand names a-h, e.g. '(a / b) * 100'. The only literal numbers allowed are 1, 24, 60, 100, 1000 and 365 (unit conversions)." },
         label: { type: "string", description: "What the result means, e.g. 'liquidity as % of market cap'" },
-        inputs: { type: "array", items: { type: "string" }, description: "Evidence ids the numbers came from, e.g. ['E3','E5']" },
+        operands: {
+          type: "array",
+          description: "Each operand names one field in the evidence, e.g. {name:'a', ref:'E5.pools[0].reserve_usd'}",
+          items: { type: "object", properties: { name: { type: "string", description: "a to h" }, ref: { type: "string", description: "E<id> then a field path, e.g. E3.market_data.market_cap" } }, required: ["name", "ref"], additionalProperties: false },
+        },
       },
-      required: ["expression", "label", "inputs"],
+      required: ["formula", "label", "operands"],
       additionalProperties: false,
     },
-    run: async ({ expression, label, inputs }, d) => {
-      const missing = inputs.filter((id) => !d.ledger.get(id));
-      if (missing.length) throw new Error(`unknown evidence ids: ${missing.join(", ")}`);
-      return { source: `calculate(${expression}) from ${inputs.join(", ")}`, data: { label, expression, result: safeArithmetic(expression), inputs } };
+    run: async ({ formula, label, operands }, d) => {
+      const values: Record<string, number> = {};
+      for (const o of operands) {
+        if (o.name in values) throw new Error(`operand ${o.name} given twice`);
+        values[o.name] = resolveRef(d.ledger, o.ref);
+      }
+      const used = new Set(formula.match(/[a-z]/g) ?? []);
+      for (const n of used) if (!(n in values)) throw new Error(`formula uses ${n} but no operand ${n} was given`);
+      for (const lit of formula.replace(/[a-h]/g, " ").match(/\d+(\.\d+)?/g) ?? [])
+        if (!CONSTANTS.has(Number(lit))) throw new Error(`the number ${lit} isn't allowed in a formula; reference it from the evidence as an operand`);
+      const expression = formula.replace(/[a-h]/g, (n) => `(${values[n]})`);
+      const result = safeArithmetic(expression);
+      const inputs = operands.map((o) => ({ name: o.name, ref: o.ref, value: values[o.name] }));
+      return { source: `calculate(${formula}) with ${operands.map((o) => `${o.name}=${o.ref}`).join(", ")}`, data: { label, formula, inputs, result } };
     },
   }),
 ];
