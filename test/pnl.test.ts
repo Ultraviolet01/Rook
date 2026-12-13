@@ -61,6 +61,23 @@ describe("portfolio screen", () => {
     const html = appPage("ready", o);
     for (const t of ["Portfolio", "$1,000.00", "+$200.00", "Unrealized profit", "BONKR", "1.2M", "Strong early signals", "/memo/m1", "Paid $400.00", "Save changes", "Verdicts that alert", 'href="/token/W"', "Research this ›", "Raydium", "+18.4%", "12 sources", "Open memo", "Deep liquidity", "Liquidity dropped", "1,284 Seen", "41 Researched", "3 Approved", "/token/Z?from=activity", "Disconnect wallet", "Dropped", "Liquidity &lt; $20K", "<svg class=\"spark\""]) expect(html).toContain(t);
   });
+  it("files an alert sent before its AI memo under its verdict's filter", () => {
+    const o: any = {
+      wallet: { address: null, error: null, analytics: null }, memos: [], alerts: [], watchlist: [],
+      scout: { last24h: { tokensSeen: 0, passedTriage: 0, researched: 0, approved: 1, heldBack: 0, researchedAll: 0 }, lastHour: { tokensSeen: 0, researchedAll: 0, approved: 1 } },
+      feed: [
+        { mint: "P", symbol: "PEND", at: "2026-12-10T12:00:00Z", kind: "memo", memoId: null, memo: null, verdict: "Worth watching" },
+        { mint: "Q", symbol: "OLDR", at: "2026-12-10T11:00:00Z", kind: "memo", memoId: "m2", memo: { verdict: "High risk", why: "x", price: null, change24h: null, spark: [], poolCreatedAt: null, dex: null, sources: 3 }, verdict: null },
+      ],
+      activity: [], settings: { verdicts: ["Worth watching", "High risk"], watchHoldings: false, highRiskOnHeld: true, walletScan: "allowed" },
+      telegram: { connected: false }, holdingMemos: {}, canResearch: true,
+    };
+    const cards = appPage("ready", o).split("<article").slice(1);
+    const card = (sym: string) => cards.find((c) => c.includes(`>${sym}<`))!;
+    expect(card("PEND")).toMatch(/^[^>]*data-v="watch"/);
+    expect(card("PEND")).toContain("Worth watching");
+    expect(card("OLDR")).toMatch(/^[^>]*data-v="risk"/);
+  });
 });
 
 import { Store } from "../src/store.js";

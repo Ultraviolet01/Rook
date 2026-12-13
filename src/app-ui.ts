@@ -212,7 +212,8 @@ function alertsTab(o: Overview) {
       return `<article class="card alert tint t-red" data-v="risk" data-at="${esc(x.at)}"><div class="ah">${ic}<div><div class="sym">${esc(sym)}</div><div class="amt">Watched token</div></div><div></div></div>
 <p class="why">Liquidity dropped sharply. Check before you trade.</p><div class="af"><span>Alert ${hhmm(x.at)}</span></div></article>`;
     const m = x.memo;
-    const v = m?.verdict ?? null;
+    // The run's own verdict first: an alert sent before its AI memo was written has no memo summary to read it from.
+    const v = [x.verdict, m?.verdict].find((s): s is string => !!s && s in SHORT) ?? null;
     const tone = v ? TONE[v] : "t-grey";
     const ch = m?.change24h ?? null;
     const meta = [age(m?.poolCreatedAt ?? null), m?.dex ? (DEX[m.dex] ?? m.dex) : null].filter(Boolean).join(" · ");

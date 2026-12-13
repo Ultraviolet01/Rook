@@ -14,7 +14,11 @@ export interface Overview {
   memos: { mint: string; symbol: string | null; verdict: string | null; approved: boolean | null; status: string; startedAt: string; trigger: string | null; memoId: string | null }[];
   scout: { last24h: ReturnType<Store["scoutStats"]>; lastHour: ReturnType<Store["scoutStats"]> };
   /** Alerts screen: approved memos with a verdict this account alerts on (last 7 days), plus its liquidity-drain alerts. */
-  feed: { mint: string; symbol: string | null; at: string; kind: "memo" | "drain"; memoId: string | null; memo: MemoSummary | null }[];
+  feed: {
+    mint: string; symbol: string | null; at: string; kind: "memo" | "drain"; memoId: string | null; memo: MemoSummary | null;
+    /** The gated verdict stored with the run. Alerts sent from the safety checks alone have this but no memo yet. */
+    verdict: string | null;
+  }[];
   /** Latest memo for each holding Rook has researched, by mint. */
   holdingMemos: Record<string, { memoId: string; verdict: string | null; approved: boolean; at: string }>;
   /** Whether this server can research a token on request. */
@@ -82,12 +86,12 @@ function alertFeed(chatId: number, d: OverviewDeps, now: number): Overview["feed
     .filter((r) => r.verdict && settings.verdicts.includes(r.verdict))
     .map((r) => {
       const memoId = id(r.memo_dir);
-      return { mint: r.mint, symbol: r.symbol, at: r.started_at, kind: "memo" as const, memoId, memo: memoId && d.memoSummary ? d.memoSummary(memoId) : null };
+      return { mint: r.mint, symbol: r.symbol, at: r.started_at, kind: "memo" as const, memoId, memo: memoId && d.memoSummary ? d.memoSummary(memoId) : null, verdict: r.verdict };
     });
   const drains = d.store
     .recentAlerts(chatId)
     .filter((a) => a.kind === "drain")
-    .map((a) => ({ mint: a.mint, symbol: a.symbol, at: a.sent_at, kind: "drain" as const, memoId: null, memo: null }));
+    .map((a) => ({ mint: a.mint, symbol: a.symbol, at: a.sent_at, kind: "drain" as const, memoId: null, memo: null, verdict: null }));
   return [...memos, ...drains].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30);
 }
 
