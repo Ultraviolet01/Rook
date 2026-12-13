@@ -17,27 +17,13 @@ Built for the CoinGecko API × Superteam **Long Tail** hackathon, AI Agents trac
 1. **Web app.** Open https://userook.vercel.app and tap **Start watching**. Tap **Connect wallet** and pick yours from the list (Phantom, Solflare, Backpack, Coinbase, Trust, OKX, Glow, or any Wallet Standard wallet); you only sign a message, never a transaction. Rook asks before it reads your wallet, then shows:
    - **Portfolio**: your holdings with value, 24h change and **unrealized profit**. Rook works out cost basis from your own on-chain buys.
    - **Token page**: tap a holding for its chart, your position and Rook's research. If the token has no memo yet, press **Research this token**.
-   - **Alerts**: approved memos for the verdicts you chose.
+   - **Alerts**: the alerts Rook sent for the verdicts you chose, with filters for each verdict. An alert sent while Claude was unavailable shows its verdict without a memo.
    - **Activity**: what the scout saw, what it dropped and why, and what it researched.
    - **Settings**: verdict filters, opt-in holdings watching and **Connect Telegram**.
 2. **Telegram.** In Settings, tap **Connect Telegram**. It opens [@rookins_bot](https://t.me/rookins_bot) already linked to your account, and the bot lists its commands. Send `/check <CA>` with any Solana token's contract address. Rook replies with its research steps, then a memo card with the verdict, the checks that passed, a **Sources** button and a link to the full memo. The bot only works for chats linked from the website; opened directly, it points you to the site.
 3. **Proof.** Open any memo's **/proof** page. It recomputes the memo's SHA-256 and checks it against the Solana devnet transaction that recorded it.
 
 The deployed agent runs on Claude Haiku 5.5. The scout checks CoinGecko every 2 minutes and researches at most 6 tokens an hour, so alerts are deliberately rare. The **Activity** tab shows that it is working between alerts.
-
-## Verify the live deployment yourself
-
-Each step below checks something you can see on screen. Nothing on this list depends on taking our word for it.
-
-- [ ] **Same release as GitHub.** Open `https://userook.vercel.app/version`. The `commit` it shows should match the latest commit on [`main`](https://github.com/Ultraviolet01/Rook/commits/main).
-- [ ] **Wallet connection.** Open the web app, connect a Solana wallet (Phantom or Solflare) and sign the sign-in message. Signing is free: it is not a transaction.
-- [ ] **Portfolio loading.** The portfolio page lists your SPL tokens with their USD values. Gains are shown only where the on-chain history is complete; see [Wallet PnL limitations](#wallet-pnl-limitations).
-- [ ] **Token research.** Paste a mint address and press **Research**. A memo appears with its checks (authorities, liquidity, holders) and a verdict.
-- [ ] **Activity history.** The activity page lists your research runs and alerts, newest first.
-- [ ] **Telegram linking.** In the web app's Settings, tap **Connect Telegram**. [@rookins_bot](https://t.me/rookins_bot) opens already linked to your account and lists its commands.
-- [ ] **Telegram research.** Send `/check <CA>`. The bot replies with its research steps, then a memo card that links to the same memo the web app shows.
-- [ ] **Approved alert delivery.** Alerts arrive only for tokens that passed every check, so none may arrive during a short test. Each alert links to its memo.
-- [ ] **Memo proof verification.** On a memo page, follow the Solana transaction link. The explorer shows a Memo-program instruction whose text is `rook:v1:<sha256 of the memo>`, signed by `7zuWY2U4tuPRdNgYm9YEcEd9tA4gDVdrRYhhU4LXvQJk`. You can re-check this offline with `rook anchor <memo-dir>`.
 
 ## Screenshots
 
@@ -94,7 +80,7 @@ Agents that talk about tokens make numbers up. Rook is built so that it can't do
    - **Fail closed:** a calculation for a metric without a definition is rejected.
    - **Same domain:** a formula must divide by exactly the factors the definition divides by, so `1` is not accepted for `a / a`. Operands common to every term are pulled out (`a*b + a*c` is `a` and `b + c`), but this isn't full polynomial factorisation. A formula like `d / (a*a − b*b)` won't match `d / ((a − b)(a + b))` and is rejected: a false negative, never a false accept. The 34 real production memos checked contain none of these.
 4. **Grounding check.** Rook parses every figure in the memo (`$1.23B`, `41.3%`, `48.2M`) and checks it against the numbers in the evidence it cites, allowing only the rounding its display precision implies. A dollar figure labelled as price, liquidity, volume, market cap or FDV must match a field of that kind (`reserve_usd` for liquidity, `volume_usd` for volume, and so on), not just any number in the record. If anything fails, the agent gets one repair pass with the exact failing lines. Any figure still unverified is printed at the bottom of the memo.
-5. **Verdict gate.** The memo must end in one of four labels: *Strong early signals*, *Worth watching*, *Interesting but wait* or *High risk*. Code enforces hard rules from the fetched evidence: authorities must be verified on Solana; a live mint or freeze authority can never be rated *Strong early signals* or *Worth watching*; *Strong early signals* needs at least $50,000 of verified liquidity. A memo is approved only if it is grounded and passes every rule (`src/verdict.ts`).
+5. **Verdict gate.** The memo must end in one of four labels: *Strong early signals*, *Worth watching*, *Interesting but wait* or *High risk*. Code enforces hard rules from the fetched evidence: authorities must be verified on Solana; a live mint or freeze authority can never be rated *Strong early signals* or *Worth watching*; *Strong early signals* needs at least $50,000 of verified liquidity, known holder concentration and no warnings. A memo is approved only if it is grounded and passes every rule (`src/verdict.ts`).
 6. **On-chain receipt (optional).** `--anchor` writes `rook:v1:<sha256 of memo + evidence>` to Solana with the Memo program. `rook verify <dir>` recomputes the hash and checks that the transaction succeeded, holds a Memo program instruction with exactly that text, and was signed by the anchoring key, at finalized commitment. It reads the parsed memo or decodes the raw instruction data. A test checks a real Rook devnet transaction, and `scripts/e2e-proof.sh` runs the whole cycle: anchor, verify, tamper with the memo, the evidence or the signer, then verify again. `docs/e2e-proof.log` is a run against production on 11 December 2026.
 
 ## How the CoinGecko API is used
@@ -123,8 +109,32 @@ The API key is sent as a header, so it never appears in the cited source URLs or
 - **Wallet sign-in.** Sign In With Solana: the user signs a plain-text message and the server checks the Ed25519 signature. No transaction is ever requested.
 - **Balances and profit.** Holdings come from `getBalance` and `getTokenAccountsByOwner`. Cost basis comes from the wallet's own swaps (`getSignaturesForAddress` and `getTransaction`, from pre- and post-token balances). SOL, WSOL and USDC/USDT payments are valued at the time of the trade, and token-for-token swaps at the pool's hourly candle from CoinGecko. Profit is unrealized, average-cost.
 - **RPC failover.** `SOLANA_RPC_URL` takes several endpoints. Rook moves past one that is rate-limited or down, and memos cite the provider's address, never its key.
-- **Independent on-chain checks.** `solana_mint_account` reads the mint account over Solana JSON-RPC (`getAccountInfo`) for mint authority, freeze authority, supply, decimals, token program and Token-2022 extensions. The agent compares these with CoinGecko's security fields and says whether they agree. `solana_holder_breakdown` measures holder concentration among wallets only. It reads every token account of the mint (`getProgramAccounts` filtered by mint), adds up balances per owner, and checks that they add up to the supply. It then classifies owners from the largest down: Pump.fun bonding curves, PumpSwap pools, Raydium AMM v4, CPMM and CLMM, Orca Whirlpools and Meteora DAMM v2 and DLMM pools are left out of wallet concentration and reported separately as the token balance they hold (not as locked or withdrawable liquidity; pool liquidity in dollars is the separate liquidity check). AMM v4, CPMM and DAMM v2 are recognised by their vault-authority addresses. For PumpSwap, CLMM, Whirlpools and DLMM the owner must be the program's pool account (checked by its account discriminator) and the token account must be one of the two vaults recorded in it; anything else those programs own, such as reward vaults, stays unclassified. Wallets are owners on the ed25519 curve; program addresses and accounts of unrecognised programs stay unclassified and are never counted as wallets or pools. The check passes only when the full holder list was read and the top 10 would stay within the threshold even if every unclassified owner were a wallet; it is high concentration if the identified wallets alone exceed it; otherwise it's unknown. Many RPC endpoints refuse `getProgramAccounts` for the token programs. Then Rook uses Solana's 20 largest token accounts instead and marks the result as an estimate: a wallet holding through several smaller accounts can be missed, so it can show high concentration but never passes. Exchange wallets can't be told apart from other wallets. If the breakdown can't run, CoinGecko's top holders or `solana_largest_accounts` are used, pools included. They are samples too, and pools aren't separated in them, so holder concentration read from them is always unknown.
+- **Independent on-chain checks.** `solana_mint_account` reads the mint account over Solana JSON-RPC (`getAccountInfo`) for mint authority, freeze authority, supply, decimals, token program and Token-2022 extensions. The agent compares these with CoinGecko's security fields and says whether they agree. `solana_holder_breakdown` measures holder concentration among wallets; see [Holder concentration](#holder-concentration).
 - **Memo receipts.** With `--anchor`, the memo's hash is signed and written to Solana via the Memo program (devnet by default). `rook verify` checks it against the chain.
+
+## Holder concentration
+
+Rook measures how much of a token the top 10 wallets hold, with pools and bonding curves left out (`src/holders.ts`, `solana_holder_breakdown`).
+
+1. **Read every holder.** Rook reads every token account of the mint (`getProgramAccounts` filtered by mint) and adds up balances per owner, so a wallet that spreads its tokens over many small accounts is counted once, in full. The list only counts as complete if its balances add up to the supply.
+2. **Classify each owner, largest first.**
+   - **Pump.fun bonding curve:** the coin's own curve address, or an account the Pump.fun program owns that is a bonding curve.
+   - **Pools:** Raydium AMM v4, CPMM and Meteora DAMM v2 by their vault-authority addresses. PumpSwap, Raydium CLMM, Orca Whirlpools and Meteora DLMM only when the owner is the program's pool account (checked by its account discriminator) and the token account is one of the two vaults recorded in it.
+   - **Wallets:** owners on the ed25519 curve that no program controls.
+   - **Unclassified:** everything else, such as other program accounts, reward vaults or owners that couldn't be read. These are never counted as wallets or as pools.
+3. **Decide.** The threshold is 25% by default, a risk heuristic you can change with `ROOK_MAX_TOP10_PCT`.
+
+| Result | When |
+|---|---|
+| Pass | Every holder was read, and the top 10 stays at or under the threshold even if every unclassified owner were a wallet |
+| High concentration (warning) | The identified wallets alone are over the threshold |
+| Unknown | Anything else, including when only an estimate was possible |
+
+Pools and bonding curves are reported separately as the token balance they hold. That isn't a claim that the liquidity is locked or withdrawable; pool liquidity in dollars is the separate liquidity check. Exchange wallets can't be told apart from other wallets.
+
+**When the full list isn't available.** Many RPC endpoints refuse `getProgramAccounts` for the token programs. Rook then uses Solana's 20 largest token accounts and marks the result as an estimate. An estimate can show high concentration, but never passes. If no breakdown runs at all, CoinGecko's top holders or `solana_largest_accounts` are used; they're samples with pools included, so the result is unknown.
+
+**What unknown means.** Unknown holder data doesn't block an alert: a token can still be "Worth watching", and the card says "Holder concentration: Unknown", the reason, "Confidence: Limited" and "Strong signal verification: Not established". It can never be "Strong early signals".
 
 ## Setup
 
@@ -137,7 +147,7 @@ cp .env.example .env    # add your CoinGecko key
 ant auth login          # or set ANTHROPIC_API_KEY in .env
 ```
 
-Get a CoinGecko key from the hackathon's free Analyst access form, or a free Demo key (set `COINGECKO_PLAN=demo`; `onchain_top_holders` needs a paid plan, and Rook falls back to Solana RPC without it).
+Get a CoinGecko key from the hackathon's free Analyst access form, or a free Demo key (set `COINGECKO_PLAN=demo`; `onchain_top_holders` needs a paid plan, and Rook falls back to Solana RPC without it). Set `ROOK_MAX_TOP10_PCT` to change the holder concentration threshold (default 25).
 
 ## Usage
 
@@ -175,7 +185,17 @@ Each cycle:
    The bot's scout and `rook scout --research` share these safeguards (`autoResearchGuards` in `src/scout.ts`).
 4. **Research.** Tokens that pass go through the same grounded research agent, told why the scout flagged them.
 
-If the Claude API can't serve requests (out of credit, rejected key, rate limit, overload), Rook pauses AI research instead of failing on every token: 30 minutes for credit or key problems, 2 minutes for rate limits and overload. Then it tries again on its own. Errors the code doesn't handle are treated as bugs: Rook logs them, closes the database and exits, and the platform restarts it from its saved state (tested by killing the live process: `docs/recovery-test.md`). During the pause, scouting, triage, safety checks, drain alerts, wallet analytics, the web app and the bot keep running. An outage is never recorded as a failed run: on the Activity tab each token keeps its real result (Dropped, Too new), a token that clears triage and every safety check is still alerted, as "Worth watching", to the chats that get that verdict, with "AI memo pending" on the Telegram card and on the Activity tab. Only "Strong early signals" needs the AI's judgement. Those alerts stay as sent: when Claude answers again, Rook carries on with new tokens and doesn't go back to write their memos. A token that couldn't be alerted (its safety-check evidence wasn't kept) shows as "Awaiting AI" and is researched once Claude is back. Anyone who asks for a memo is told AI research is temporarily unavailable; the cause goes only to the server log (`src/ai-guard.ts`).
+### When Claude is unavailable
+
+If the Claude API can't serve requests (out of credit, rejected key, rate limit, overload), Rook pauses AI research instead of failing on every token: 30 minutes for credit or key problems, 2 minutes for rate limits and overload. Then it tries again on its own (`src/ai-guard.ts`).
+
+- **Everything else keeps running:** scouting, triage, safety checks, drain alerts, wallet analytics, the web app and the bot.
+- **Alerts still go out.** A token that clears triage and every safety check is alerted as "Worth watching" to the chats that get that verdict, without a memo. The Telegram card says "AI memo pending", and the Alerts tab shows the verdict with no memo. Only "Strong early signals" needs the AI's judgement.
+- **No memo is written later.** Those alerts stay as sent. When Claude answers again, Rook carries on with new tokens; press Research on a token to get its memo.
+- **An outage isn't a failure.** On the Activity tab each token keeps its real result (Dropped, Too new). A token that couldn't be alerted (its safety-check evidence wasn't kept) shows as "Awaiting AI" and is researched once Claude is back.
+- **The cause stays private.** Anyone who asks for a memo is told AI research is temporarily unavailable; the cause goes only to the server log.
+
+Errors the code doesn't handle are treated as bugs: Rook logs them, closes the database and exits, and the platform restarts it from its saved state (tested by killing the live process: `docs/recovery-test.md`).
 
 Every sighting, triage decision (with its reasons) and research run is kept in SQLite at `data/rook.db` (set `ROOK_DB` to move it).
 
@@ -189,8 +209,8 @@ npm start -- bot --no-scout    # bot only: /check, /watch, /settings
 
 The bot is unlocked from the website: Settings → **Connect Telegram** opens it with a one-time link (`/start w_<token>`, 10 minutes) that moves the web account (wallet, settings, watchlist) onto that chat. A chat that wasn't linked this way gets a pointer to the site for every command, and no alerts. `/start` lists every command with what it does, and the same list fills Telegram's `/` menu. Commands: `/check <CA>`, `/watch <CA>`, `/unwatch <CA>`, `/watchlist`, `/settings`, `/quiet <start> <end>` (UTC) or `/quiet off`, `/portfolio`, `/unlink` (disconnect the chat), `/help`.
 
-- **Only gated memos are sent.** A memo the gate rejects is never broadcast; `/check` shows "memo held back" with the reasons instead.
-- **Checks count.** Every card shows e.g. "4 of 5 checks passed · 1 warning": mint authority revoked, freeze authority revoked, no live Token-2022 transfer-fee authority (someone who can change the fee on every transfer), liquidity of at least $15k (summed pool reserves), and top 10 holders holding at most 25% (a risk heuristic, set with `ROOK_MAX_TOP10_PCT`; top holders can be pools or exchanges). A live mint, freeze or transfer-fee authority blocks "Strong early signals" and "Worth watching". A check that could not run is **unknown, never safe**, and blocks "Strong early signals" and "Worth watching". The one exception is holder concentration: when it's unknown, a token can still be "Worth watching", and the card says "Holder concentration: Unknown", the reason, "Confidence: Limited" and "Strong signal verification: Not established". When the top 10 wallets, with pools and bonding curves left out, are above the threshold it's flagged as high concentration, which rules out "Strong early signals". Holder concentration only passes when Rook read every token account of the mint; an estimate from the largest accounts is unknown.
+- **Only gated alerts are sent.** A memo the gate rejects is never broadcast; `/check` shows "memo held back" with the reasons instead. While Claude is unavailable, an alert can go out on the safety checks alone (see [When Claude is unavailable](#when-claude-is-unavailable)).
+- **Checks count.** Every card shows e.g. "4 of 5 checks passed · 1 warning": mint authority revoked, freeze authority revoked, no live Token-2022 transfer-fee authority (someone who can change the fee on every transfer), liquidity of at least $15k (summed pool reserves), and the top 10 wallets holding at most 25% of supply, with pools and bonding curves left out (see [Holder concentration](#holder-concentration)). A live mint, freeze or transfer-fee authority blocks "Strong early signals" and "Worth watching". A check that could not run is **unknown, never safe**, and blocks both. The one exception is holder concentration: when it's unknown, a token can still be "Worth watching", but never "Strong early signals". High concentration is a warning, which also rules out "Strong early signals".
 - **No evidence ids in chat.** Ids can't be tapped in Telegram, so cards say "✓ Every figure matches its source" and a **Sources** button lists them.
 - **Alerts.** By default: Strong early signals and Worth watching for new tokens, and High risk for tokens you watch. At most 6 alerts an hour per chat, optional quiet hours, per-token mute.
 - **Liquidity drain.** Watched tokens are re-checked hourly; a fall of 30% or more since the last check sends an alert. Missing data is not reported as a drain.
@@ -214,7 +234,7 @@ Set `ROOK_WEB_URL` (and `PORT`) and `rook bot` also serves a small web app:
 - concentration (largest holding, top 3) and risk exposure: the share in tokens rated High risk and the share Rook hasn't researched;
 - tokens CoinGecko has no price for (often spam or dust) are counted, never valued. Balances come from Solana (`getBalance`, `getTokenAccountsByOwner` for both token programs); prices from CoinGecko's batch `onchain/simple/.../token_price` (30 tokens per call, up to 600 per wallet). Results are cached for a minute.
 
-**Overview.** Signing in with the wallet also opens a 30-day web session (an HttpOnly cookie; only its SHA-256 is stored). `GET /api/overview` returns everything a home screen needs as JSON: wallet analytics, watchlist, recent alerts, recent memos (held-back ones marked), the scout's last 24 hours (tokens seen, passed triage, researched, approved, held back) and alert settings. `/overview` renders it in a placeholder layout; `POST /api/logout` ends the session.
+**Overview.** Signing in with the wallet also opens a 30-day web session (an HttpOnly cookie; only its SHA-256 is stored). `GET /api/overview` returns everything a home screen needs as JSON: wallet analytics, watchlist, recent alerts, recent memos (held-back ones marked), the scout's last 24 hours (tokens seen, passed triage, researched, approved, held back) and alert settings. `/overview` renders it as the web app (Alerts, Activity, Portfolio, Settings); `POST /api/logout` ends the session.
 
 **Anchoring every alert.** When the anchor keypair exists (`rook keygen`, then fund it on devnet), every approved memo is anchored before it is sent, and its card says "fingerprint recorded on Solana". If anchoring fails the memo is still sent, without that line.
 
@@ -255,7 +275,7 @@ fly ssh console -C "sh -c 'cd /data && node --import /app/node_modules/tsx/dist/
 fly apps restart <your-app-name>
 ```
 
-The live demo puts a Vercel project in front of Fly (`vercel.json` with one rewrite to the Fly app) so the site has a cleaner address; `ROOK_WEB_URL` is set to that address because the wallet sign-in message names it.
+The live demo puts a separate Vercel project in front of Fly, which forwards every request to the Fly app, so the site has a cleaner address; `ROOK_WEB_URL` is set to that address because the wallet sign-in message names it.
 
 Logs: `fly logs`. The machine never sleeps (`auto_stop_machines = "off"`), because the scout and bot run in the background.
 
@@ -268,33 +288,58 @@ npm run typecheck
 
 ## Architecture
 
+How a token goes from a CoinGecko feed to an alert. Step 2 is plain code, with no AI.
+
 ```mermaid
-flowchart LR
-  subgraph Sources
-    CG[CoinGecko API<br/>new pools, trending, OHLCV]
-    RPC[Solana RPC / Helius<br/>mint, holders, wallets]
+flowchart TD
+  subgraph Discover["Step 1: Discover (every 2 minutes)"]
+    F[CoinGecko feeds<br/>new pools · trending · rising pools]
   end
-  CG --> T[Triage]
-  T --> P[Pre-screen<br/>no AI: authorities, liquidity, holders]
-  P -- possible alert --> G{AI guard<br/>circuit breaker}
-  P -- otherwise --> W[Waits for a user<br/>to press Research]
-  W --> G
-  G --> A[Claude research loop]
-  A <-->|tools| CG
-  A <-->|tools| RPC
-  A <-->|tools| C[calculate<br/>restricted formula parser]
-  A --> L[Evidence ledger]
-  L --> V[Grounding + verdict gate]
-  V --> M[Memo]
-  M --> S[(SQLite store)]
-  M --> AN[Solana Memo program<br/>rook:v1:sha256 anchor]
-  V -- passed every check --> TG[Telegram bot alerts]
-  S --> WEB[Web app]
+
+  subgraph Filter["Step 2: Filter (no AI)"]
+    T[Triage<br/>age, liquidity, trades, buyers]
+    P[Safety pre-screen<br/>mint & freeze authority, Token-2022 extensions, liquidity]
+  end
+
+  subgraph Research["Step 3: Research"]
+    AI{Is Claude available?}
+    R[Claude research agent<br/>every figure cites its source]
+    G[Grounding check + verdict gate<br/>code checks every figure and rule]
+    C[Alert from the safety checks<br/>Worth watching, memo pending]
+  end
+
+  subgraph Deliver["Step 4: Deliver"]
+    M[Memo saved<br/>fingerprint written to Solana devnet]
+    TG[Telegram alert<br/>for the verdicts each user chose]
+    DB[(SQLite<br/>runs, alerts, activity)]
+    WEB[Web dashboard<br/>Alerts · Activity · Portfolio · Settings]
+  end
+
+  F --> T
+  T -- passes --> P
+  T -- dropped --> DB
+  P -- could become an alert --> AI
+  P -- blocked --> DB
+  AI -- yes --> R --> G
+  AI -- no --> C
+  G -- approved --> M --> TG
+  G -- held back --> DB
+  C --> TG
+  TG --> DB --> WEB
+
+  SRC[(CoinGecko API · Solana RPC)] -.data.-> P
+  SRC -.data.-> R
+
   subgraph Hosting
-    VC[Vercel proxy<br/>userook.vercel.app] --> FLY[Fly.io machine<br/>bot + web + scout]
+    VC[Vercel<br/>userook.vercel.app] -- forwards to --> FLY[Fly.io machine<br/>scout + Telegram bot + web app]
   end
-  WEB -.served by.- FLY
+  WEB -.runs on.- FLY
 ```
+
+- **Triage and the pre-screen** cost no AI calls, so Claude only runs on tokens that could become an alert. A blocked token waits on the Activity tab, where anyone can press Research.
+- **The verdict gate** is code, not the model: a memo that fails the grounding check or a safety rule is held back and never sent.
+- **When Claude is unavailable**, a token that cleared every safety check is still alerted, without a memo.
+- **Hosting.** One Fly.io machine runs the scout, the bot and the web app, with the database and memos on a volume. Vercel only gives the site its address.
 
 ## Liquidity methodology
 
@@ -330,6 +375,7 @@ src/tools.ts       tool definitions and the evidence-recording runner
 src/grounding.ts   figure extraction and the grounding check
 src/coingecko.ts   CoinGecko client
 src/solana.ts      Solana RPC reads
+src/holders.ts     holder classification: wallets, bonding curves, pools, unclassified
 src/anchor.ts      Memo-program anchoring and verification
 src/report.ts      memo rendering, sources table, hash
 src/verdict.ts     verdict gate and the checks list
@@ -342,6 +388,8 @@ src/overview.ts    overview data for /api/overview
 src/siws.ts        Sign in with Solana message and Ed25519 signature check
 src/markdown.ts    safe Markdown rendering for memo pages
 src/scout.ts       watch → triage → research cycle
+src/prescreen.ts   safety pre-screen before any AI call
+src/ai-guard.ts    pauses AI research when Claude can't serve requests
 src/triage.ts      rule-based triage (no AI)
 src/feeds.ts       CoinGecko new, trending and rising pool feeds
 src/pnl.ts         cost basis and unrealized profit from on-chain buys
