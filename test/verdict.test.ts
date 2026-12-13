@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EvidenceLedger } from "../src/evidence.js";
 import { computeSignals, type Candle } from "../src/signals.js";
-import { alertBlockers, checkVerdict, gate, parseVerdict, runChecks, summarizeChecks } from "../src/verdict.js";
+import { alertBlockers, checkVerdict, gate, parseVerdict, runChecks, summarizeChecks, top10Threshold } from "../src/verdict.js";
 
 function ledger(mint: { mintAuthority: string | null; freezeAuthority: string | null } | null, reserve = "250000", holders = true) {
   const l = new EvidenceLedger();
@@ -36,16 +36,27 @@ describe("verdict", () => {
     expect(r.some((i) => /safety check fails/.test(i.reason))).toBe(true);
     expect(checkVerdict("**Verdict:** Interesting but wait.", ledger(clean, "10000"))).toEqual([]);
   });
-  it("treats missing holder data as unknown and blocks positive verdicts", () => {
+  it("treats missing holder data as unknown: Worth watching is allowed, Strong early signals isn't", () => {
     const l = ledger(clean, "250000", false);
     expect(summarizeChecks(runChecks(l))).toBe("4 of 5 checks passed · 1 unknown");
-    expect(checkVerdict("**Verdict:** Worth watching.", l)[0].reason).toMatch(/unverified/);
+    expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "unknown", detail: "holder distribution unavailable" });
+    expect(alertBlockers(l)).toEqual([]);
+    expect(checkVerdict("**Verdict:** Worth watching.", l)).toEqual([]);
+    expect(checkVerdict("**Verdict:** Strong early signals.", l).some((i) => /needs holder concentration data/.test(i.reason))).toBe(true);
     expect(checkVerdict("**Verdict:** Interesting but wait.", l)).toEqual([]);
+  });
+  it("reads the threshold from a setting, falling back to 25", () => {
+    expect(top10Threshold(undefined)).toBe(25);
+    expect(top10Threshold("")).toBe(25);
+    expect(top10Threshold("abc")).toBe(25);
+    expect(top10Threshold("0")).toBe(25);
+    expect(top10Threshold("150")).toBe(25);
+    expect(top10Threshold("30")).toBe(30);
   });
   it("flags concentrated holders as a warning", () => {
     const l = new EvidenceLedger();
     l.add("onchain_top_holders", "u", { holders: [{ percentage: "30" }, { percentage: "8" }] });
-    expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "warn", detail: "top 10 wallets hold 38%" });
+    expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "warn", detail: "high concentration: top 10 wallets hold 38%" });
   });
   it("fails a live transfer-fee authority and blocks positive verdicts (shape from a live Token-2022 mint)", () => {
     const l = ledger(null);
@@ -98,14 +109,20 @@ describe("computeSignals", () => {
 });
 
 describe("holder fallback from Solana token accounts", () => {
-  it("can warn but never pass, and says it counts accounts, not wallets", async () => {
-    const { EvidenceLedger } = await import("../src/evidence.js");
-    const { runChecks } = await import("../src/verdict.js");
-    const hi = new EvidenceLedger(); hi.add("solana_largest_accounts", "rpc", { top10PctOfSupply: 61.24 });
-    const h1 = runChecks(hi).find((c) => c.id === "holders")!;
-    expect(h1).toMatchObject({ status: "warn" }); expect(h1.detail).toMatch(/accounts, not wallets/);
-    const lo = new EvidenceLedger(); lo.add("solana_largest_accounts", "rpc", { top10PctOfSupply: 12.3 });
-    expect(runChecks(lo).find((c) => c.id === "holders")).toMatchObject({ status: "unknown" });
+  const acct = (top10PctOfSupply: unknown, accounts: unknown = [{ account: "A1", amount: 1, pctOfSupply: 1 }]) => {
+    const l = new EvidenceLedger(); l.add("solana_largest_accounts", "rpc", { top10PctOfSupply, accounts }); return runChecks(l).find((c) => c.id === "holders")!;
+  };
+  it("passes a complete reading at or below the threshold, and says it counts accounts", () => {
+    const h = acct(12.3);
+    expect(h.status).toBe("pass"); expect(h.detail).toMatch(/accounts, not wallets/);
+  });
+  it("flags a complete reading above the threshold as high concentration", () => {
+    const h = acct(61.24);
+    expect(h.status).toBe("warn"); expect(h.detail).toMatch(/^high concentration/); expect(h.detail).toMatch(/pools or exchanges/);
+  });
+  it("is unknown, never a pass, when the reply is missing, empty or doesn't add up", () => {
+    expect(runChecks(new EvidenceLedger()).find((c) => c.id === "holders")!.status).toBe("unknown");
+    for (const h of [acct(null), acct(12.3, []), acct(12.3, null), acct(0), acct(140), acct(Number.NaN)]) expect(h.status).toBe("unknown");
   });
 });
 
@@ -195,7 +212,8 @@ describe("blocker policy: independent expected outcomes (review round 8)", () =>
     ["not checked on-chain", { mint: null }, ["unverified"]],
     ["liquidity $10k", { liq: "10000" }, ["failed"]],
     ["no liquidity data", { liq: null }, ["unknown"]],
-    ["no holder data", { holders: null }, ["unknown"]],
+    // Missing holder data is risk information that's unavailable, not a safety failure.
+    ["no holder data", { holders: null }, []],
     // Warnings stay warnings: they never block Worth watching.
     ["top 10 hold 70% (warning)", { holders: { holders: [{ percentage: "40" }, { percentage: "30" }] } }, []],
     ["fixed 0.5% fee, no authority (warning)", { mint: { extensions: [{ extension: "transferFeeConfig", state: { transferFeeConfigAuthority: null, newerTransferFee: { transferFeeBasisPoints: 50 } } }] } }, []],
@@ -211,6 +229,11 @@ describe("blocker policy: independent expected outcomes (review round 8)", () =>
       expect(checkVerdict("**Verdict:** High risk.", l).length > 0).toBe(kinds.includes("unverified"));
     });
   }
+  it("unknown holder data never qualifies for Strong early signals", () => {
+    const l = mk({ holders: null });
+    expect(checkVerdict("**Verdict:** Worth watching.", l)).toEqual([]);
+    expect(checkVerdict("**Verdict:** Strong early signals.", l).length).toBeGreaterThan(0);
+  });
   it("warnings block Strong early signals but not Worth watching", () => {
     const l = mk({ holders: { holders: [{ percentage: "40" }, { percentage: "30" }] } });
     expect(checkVerdict("**Verdict:** Worth watching.", l)).toEqual([]);

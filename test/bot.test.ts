@@ -83,6 +83,14 @@ describe("renderCard", () => {
     expect(html).not.toContain("Every figure matches its source");
     expect(keyboard.flat().some((b) => b.text === "Open memo")).toBe(false);
   });
+  it("spells out unknown holder concentration on the card", () => {
+    const checks = [
+      { id: "mint", label: "", status: "pass" as const, detail: "mint authority revoked" },
+      { id: "holders", label: "", status: "unknown" as const, detail: "holder distribution unavailable" },
+    ];
+    const { html } = renderCard(card({ checks }));
+    for (const line of ["Holder concentration: Unknown", "Reason: Holder distribution unavailable", "Confidence: Limited", "Strong signal verification: Not established"]) expect(html).toContain(line);
+  });
   it("never offers a swap on High risk", () => {
     const { keyboard } = renderCard(card({ verdict: "High risk" }));
     expect(keyboard.flat().some((b) => b.text.includes("Swap"))).toBe(false);
