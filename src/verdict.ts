@@ -39,7 +39,18 @@ export function securityFacts(ledger: EvidenceLedger) {
 
 export const MIN_LIQUIDITY_FOR_STRONG = 50_000;
 export const MIN_LIQUIDITY = 15_000;
-export const MAX_TOP10_SHARE_PCT = 25;
+/**
+ * Holder-concentration threshold: a risk heuristic, not proof of who owns the tokens. A top-10 share above it is
+ * flagged as high concentration (a warning, which rules out "Strong early signals"). Top holders can be liquidity
+ * pools or exchanges, not individuals. Set ROOK_MAX_TOP10_PCT (1 to 100) to change it; the default is 25.
+ */
+export function top10Threshold(v: string | undefined): number {
+  const n = Number(v);
+  return v !== undefined && v.trim() !== "" && Number.isFinite(n) && n > 0 && n <= 100 ? n : 25;
+}
+export const MAX_TOP10_SHARE_PCT = top10Threshold(process.env.ROOK_MAX_TOP10_PCT);
+/** Shown when no holder distribution could be read. */
+export const HOLDERS_UNAVAILABLE = "holder distribution unavailable";
 
 /** Share of supply held by the top 10 wallets, from onchain_top_holders evidence. Null when not fetched or unreadable. */
 export function top10SharePct(ledger: EvidenceLedger): number | null {
@@ -51,19 +62,25 @@ export function top10SharePct(ledger: EvidenceLedger): number | null {
 export type CheckStatus = "pass" | "warn" | "fail" | "unknown";
 export interface Check { id: string; label: string; status: CheckStatus; detail: string }
 
+const HOLDERS_LABEL = `top 10 holders at most ${MAX_TOP10_SHARE_PCT}% (risk heuristic)`;
+
 /**
- * Fallback when CoinGecko's holder list is missing: Solana's largest token accounts.
- * Accounts aren't wallets (one owner can hold several, and pool vaults are large accounts),
- * so this can raise a warning but never counts as a pass.
+ * Fallback when CoinGecko's holder list is missing: Solana's largest token accounts (getTokenLargestAccounts).
+ * A complete reading (an account list and a top-10 share of supply between 0 and 100%) passes at or below the
+ * threshold and is flagged as high concentration above it. Anything else is unknown, never a pass.
+ * Accounts aren't wallets: pool vaults and exchange accounts push the share up, and one owner spreading tokens
+ * over many small accounts can pull it down. The RPC answer can't tell these apart, so the detail says so.
  */
 function holdersFromAccounts(ledger: EvidenceLedger): Check {
-  const d = ledger.all().filter((e) => e.tool === "solana_largest_accounts").at(-1)?.data as { top10PctOfSupply?: number | null } | undefined;
-  const pct = typeof d?.top10PctOfSupply === "number" ? Math.round(d.top10PctOfSupply * 10) / 10 : null;
-  const label = `top 10 wallets hold at most ${MAX_TOP10_SHARE_PCT}%`;
-  if (pct === null) return { id: "holders", label, status: "unknown", detail: "holder data unavailable" };
+  const d = ledger.all().filter((e) => e.tool === "solana_largest_accounts").at(-1)?.data as { top10PctOfSupply?: number | null; accounts?: unknown } | undefined;
+  if (!d) return { id: "holders", label: HOLDERS_LABEL, status: "unknown", detail: HOLDERS_UNAVAILABLE };
+  const raw = d.top10PctOfSupply;
+  const complete = typeof raw === "number" && Number.isFinite(raw) && raw > 0 && raw <= 100 && Array.isArray(d.accounts) && d.accounts.length > 0;
+  if (!complete) return { id: "holders", label: HOLDERS_LABEL, status: "unknown", detail: "holder data incomplete: Solana's largest-accounts reply couldn't be read" };
+  const pct = Math.round(raw * 10) / 10;
   return pct > MAX_TOP10_SHARE_PCT
-    ? { id: "holders", label, status: "warn", detail: `top 10 token accounts hold ${pct}% (accounts, not wallets; may include pool vaults)` }
-    : { id: "holders", label, status: "unknown", detail: `top 10 token accounts hold ${pct}%; wallet owners not resolved, so not counted as a pass` };
+    ? { id: "holders", label: HOLDERS_LABEL, status: "warn", detail: `high concentration: top 10 token accounts hold ${pct}% (accounts can be pools or exchanges)` }
+    : { id: "holders", label: HOLDERS_LABEL, status: "pass", detail: `top 10 token accounts hold ${pct}% (accounts, not wallets)` };
 }
 
 /** The checklist shown with every verdict ("4 of 5 checks passed"). Unknown means unverified, never safe. */
@@ -99,7 +116,9 @@ export function runChecks(ledger: EvidenceLedger): Check[] {
       detail: f.liquidityUsd === null ? "liquidity not fetched" : `$${Math.round(f.liquidityUsd).toLocaleString("en-US")} liquidity`,
     },
     top10 !== null
-      ? { id: "holders", label: `top 10 wallets hold at most ${MAX_TOP10_SHARE_PCT}%`, status: top10 <= MAX_TOP10_SHARE_PCT ? "pass" : "warn", detail: `top 10 wallets hold ${top10}%` }
+      ? top10 <= MAX_TOP10_SHARE_PCT
+        ? { id: "holders", label: HOLDERS_LABEL, status: "pass", detail: `top 10 wallets hold ${top10}%` }
+        : { id: "holders", label: HOLDERS_LABEL, status: "warn", detail: `high concentration: top 10 wallets hold ${top10}%` }
       : holdersFromAccounts(ledger),
   ];
 }
@@ -132,7 +151,9 @@ export function alertBlockers(ledger: EvidenceLedger): Blocker[] {
   // Authorities are reported above (live) or as "unverified"; don't repeat them.
   const failed = checks.filter((c) => c.status === "fail" && !auth.includes(c.id));
   if (failed.length) out.push({ kind: "failed", detail: failed.map((c) => c.detail).join(", ") });
-  const unknown = checks.filter((c) => c.status === "unknown" && !(auth.includes(c.id) && !f.verifiedOnChain));
+  // Unknown holder concentration is missing risk information, not a safety failure: it doesn't block
+  // "Worth watching" (checkVerdict keeps it from "Strong early signals"). Every other unknown check still blocks.
+  const unknown = checks.filter((c) => c.status === "unknown" && c.id !== "holders" && !(auth.includes(c.id) && !f.verifiedOnChain));
   if (unknown.length) out.push({ kind: "unknown", detail: unknown.map((c) => c.detail).join(", ") });
   return out;
 }
@@ -151,6 +172,10 @@ export function checkVerdict(memo: string, ledger: EvidenceLedger): GroundingIss
     else if (b.kind === "extension") issues.push({ line: 0, reason: `"${v}" is not allowed with ${b.detail}; use "Interesting but wait" or "High risk"` });
     else if (b.kind === "failed") issues.push({ line: 0, reason: `"${v}" is not allowed while a safety check fails (${b.detail}); use "Interesting but wait" or "High risk"` });
     else issues.push({ line: 0, reason: `"${v}" is not allowed while checks are unverified (${b.detail}); fetch the data or use "Interesting but wait"` });
+  }
+  const holders = runChecks(ledger).find((c) => c.id === "holders");
+  if (v === "Strong early signals" && holders?.status === "unknown") {
+    issues.push({ line: 0, reason: `"Strong early signals" needs holder concentration data (${holders.detail}); use "Worth watching" or lower` });
   }
   const warned = runChecks(ledger).filter((c) => c.status === "warn");
   if (warned.length && v === "Strong early signals") {
