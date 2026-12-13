@@ -81,4 +81,37 @@ describe("agent activity feed", () => {
     ]);
     expect(rows[1].memoId).toBe("OK-1");
   });
+
+  it("doesn't show tokens as failed when only the AI research was paused", () => {
+    const s = new Store(":memory:");
+    const t = (m: number) => new Date(Date.UTC(2026, 11, 10, 12, m)).toISOString();
+    const msg = "AI research is temporarily unavailable; it resumes automatically.";
+    // Older rows: the outage was stored as a failed run, twice for one token.
+    for (const m of [1, 3]) { const id = s.startRun("OLD", "new_launch", t(m)); s.finishRun(id, t(m), { status: "failed", error: msg }); }
+    // New rows: stored as paused, then the scout keeps triaging while the AI is out.
+    const p = s.startRun("NEW", "new_launch", t(5));
+    s.finishRun(p, t(5), { status: "paused", error: msg });
+    s.recordDecision({ candidate: { mint: "NEW" } as any, trigger: "new_launch", passed: true, selected: false, score: 9, reasons: ["liquidity ok", "AI research paused: temporarily unavailable"] }, t(6));
+    s.recordDecision({ candidate: { mint: "Q" } as any, trigger: "new_launch", passed: true, selected: false, score: 8, reasons: ["liquidity ok", "AI research paused: temporarily unavailable"] }, t(7));
+    // A manual Research press during the outage, and a real failure, for contrast.
+    const w = s.startRun("WEB", "web:1", t(8));
+    s.finishRun(w, t(8), { status: "paused", error: msg });
+    const f = s.startRun("BAD", "new_launch", t(9));
+    s.finishRun(f, t(9), { status: "failed", error: "CoinGecko returned 500" });
+    const rows = s.activity(t(0));
+    expect(rows.map((r) => [r.mint, r.state])).toEqual([
+      ["BAD", "failed"],
+      ["WEB", "paused"],
+      ["Q", "waiting"],
+      ["NEW", "waiting"],
+      ["OLD", "waiting"],
+    ]);
+    expect(rows.find((r) => r.mint === "NEW")!.detail).toMatch(/AI research paused/);
+    expect(s.trail("OLD").run!.status).toBe("paused");
+    // Paused runs aren't research: they don't use the hourly budget, the cooldown, or the funnel.
+    expect(s.researchedSince(t(0))).toBe(0);
+    expect(s.hoursSinceResearch("NEW")).toBeNull();
+    const st = s.scoutStats(t(0));
+    expect([st.researchedAll, st.failed, st.aiPaused]).toEqual([1, 1, 4]);
+  });
 });

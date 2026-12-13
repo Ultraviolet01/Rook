@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { investigate } from "./agent.js";
-import { AiGuard } from "./ai-guard.js";
+import { AiGuard, AiUnavailable } from "./ai-guard.js";
 import { anchorHash, loadKeypair, verifyAnchor } from "./anchor.js";
 import { Bot, COMMANDS, toCard, type MemoCard } from "./bot.js";
 import { CoinGecko } from "./coingecko.js";
@@ -84,7 +84,8 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
       },
     }));
     } catch (e) {
-      if (runId !== null) store.finishRun(runId, new Date().toISOString(), { status: "failed", error: (e as Error).message });
+      // An AI outage (no credit, bad key, rate limit) isn't a finding about the token: store it as paused, not failed.
+      if (runId !== null) store.finishRun(runId, new Date().toISOString(), { status: e instanceof AiUnavailable ? "paused" : "failed", error: (e as Error).message });
       throw e;
     }
     const { dir, report, evidence } = saveMemo(mint, r);

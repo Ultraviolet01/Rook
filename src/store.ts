@@ -74,6 +74,19 @@ export function dropReason(r: string | null): string {
   return r.charAt(0).toUpperCase() + r.slice(1);
 }
 
+/**
+ * True when a research run stopped only because Claude couldn't serve requests (no credit, bad key, rate limit).
+ * That says nothing about the token itself. New runs are stored as "paused"; older ones were stored as "failed"
+ * with the AiUnavailable message, so they're recognised by it.
+ */
+export function aiPausedRun(status: string, error: string | null): boolean {
+  return status === "paused" || (status === "failed" && /AI research is temporarily unavailable/.test(error ?? ""));
+}
+
+/** Research runs that count as research (not stopped by an AI outage), as a SQL condition on research_runs. */
+const REAL_RUN = "status NOT IN ('failed', 'paused') ";
+const NOT_AI_PAUSE = "status != 'paused' AND NOT (status = 'failed' AND IFNULL(error, '') LIKE '%AI research is temporarily unavailable%')";
+
 export interface AgentTrail {
   symbol: string | null;
   decision: { at: string; trigger: string | null; passed: boolean; selected: boolean; score: number; reasons: string[] } | null;
@@ -84,11 +97,15 @@ export interface ActivityRow {
   mint: string;
   symbol: string | null;
   at: string;
-  state: "alerted" | "held" | "researching" | "failed" | "dropped";
+  /** waiting: passed triage and safety checks, AI research paused. paused: a manual run the AI outage stopped. */
+  state: "alerted" | "held" | "researching" | "failed" | "dropped" | "waiting" | "paused";
   detail: string;
   verdict: string | null;
   memoId: string | null;
 }
+
+/** Activity line for a token waiting on AI research. */
+const WAITING = "Passed checks · AI research paused, retrying";
 
 /** Web-only accounts get chat ids at or below this; Telegram ids never go this low. */
 export const WEB_ID_BASE = -9_000_000_000_000_000;
@@ -171,7 +188,7 @@ export class Store {
   finishRun(
     id: number,
     at: string,
-    f: { status: "done" | "failed"; verdict?: string | null; approved?: boolean; gateReasons?: string[]; memoDir?: string; issues?: number; error?: string },
+    f: { status: "done" | "failed" | "paused"; verdict?: string | null; approved?: boolean; gateReasons?: string[]; memoDir?: string; issues?: number; error?: string },
   ) {
     this.db
       .prepare("UPDATE research_runs SET finished_at = ?, status = ?, verdict = ?, memo_dir = ?, issues = ?, error = ?, approved = ?, gate_reasons = ? WHERE id = ?")
@@ -179,16 +196,16 @@ export class Store {
         f.approved === undefined ? null : f.approved ? 1 : 0, f.gateReasons ? JSON.stringify(f.gateReasons) : null, id);
   }
 
-  /** Hours since the latest research run for this mint (any status but failed), or null. */
+  /** Hours since the latest research run for this mint (not failed, not stopped by an AI outage), or null. */
   hoursSinceResearch(mint: string, now = Date.now()): number | null {
     const row = this.db
-      .prepare("SELECT started_at FROM research_runs WHERE mint = ? AND status != 'failed' ORDER BY started_at DESC LIMIT 1")
+      .prepare(`SELECT started_at FROM research_runs WHERE mint = ? AND ${REAL_RUN}ORDER BY started_at DESC LIMIT 1`)
       .get(mint) as { started_at: string } | undefined;
     return row ? (now - Date.parse(row.started_at)) / 3_600_000 : null;
   }
 
   researchedSince(iso: string): number {
-    const row = this.db.prepare("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status != 'failed'").get(iso) as { n: number };
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND ${REAL_RUN}`).get(iso) as { n: number };
     return Number(row.n);
   }
 
@@ -444,9 +461,9 @@ export class Store {
   activity(sinceIso: string, limit = 30): ActivityRow[] {
     const runs = this.db
       .prepare(
-        "SELECT r.mint, t.symbol, r.started_at AS at, r.status, r.verdict, r.approved, r.gate_reasons, r.error, r.memo_dir FROM research_runs r LEFT JOIN tokens t ON t.mint = r.mint WHERE r.started_at >= ? ORDER BY r.started_at DESC LIMIT ?",
+        "SELECT r.mint, t.symbol, r.trigger, r.started_at AS at, r.status, r.verdict, r.approved, r.gate_reasons, r.error, r.memo_dir FROM research_runs r LEFT JOIN tokens t ON t.mint = r.mint WHERE r.started_at >= ? ORDER BY r.started_at DESC LIMIT ?",
       )
-      .all(sinceIso, limit) as { mint: string; symbol: string | null; at: string; status: string; verdict: string | null; approved: number | null; gate_reasons: string | null; error: string | null; memo_dir: string | null }[];
+      .all(sinceIso, limit) as { mint: string; symbol: string | null; trigger: string | null; at: string; status: string; verdict: string | null; approved: number | null; gate_reasons: string | null; error: string | null; memo_dir: string | null }[];
     const first = (json: string | null) => {
       try {
         const v = JSON.parse(json ?? "[]");
@@ -457,6 +474,13 @@ export class Store {
     };
     const out: ActivityRow[] = runs.map((r) => {
       const memoId = r.memo_dir ? r.memo_dir.split(/[\\/]/).pop()! : null;
+      // An AI outage stopped this run: the token wasn't judged, so it doesn't show as failed.
+      if (aiPausedRun(r.status, r.error)) {
+        const manual = r.trigger === "check" || (r.trigger ?? "").startsWith("web:");
+        return manual
+          ? { mint: r.mint, symbol: r.symbol, at: r.at, state: "paused", detail: "AI research paused, try Research again later", verdict: null, memoId: null }
+          : { mint: r.mint, symbol: r.symbol, at: r.at, state: "waiting", detail: WAITING, verdict: null, memoId: null };
+      }
       if (r.status === "running") return { mint: r.mint, symbol: r.symbol, at: r.at, state: "researching", detail: "Researching…", verdict: null, memoId: null };
       if (r.status === "failed") return { mint: r.mint, symbol: r.symbol, at: r.at, state: "failed", detail: r.error ? r.error.slice(0, 80) : "Research failed", verdict: null, memoId: null };
       if (r.approved === 1) return { mint: r.mint, symbol: r.symbol, at: r.at, state: "alerted", detail: r.verdict ?? "Approved", verdict: r.verdict, memoId };
@@ -469,20 +493,43 @@ export class Store {
       )
       .all(sinceIso, sinceIso, Math.min(12, limit)) as { mint: string; symbol: string | null; at: string; reasons: string }[];
     for (const d of drops) out.push({ mint: d.mint, symbol: d.symbol, at: d.at, state: "dropped", detail: dropReason(first(d.reasons)), verdict: null, memoId: null });
-    return out.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+    // Tokens that passed triage and the safety checks while AI research was paused: their latest decision,
+    // unless a research run started after it.
+    const waiting = this.db
+      .prepare(
+        `SELECT mint, symbol, at FROM (SELECT d.mint, t.symbol, d.at, d.passed, d.selected, d.reasons, MAX(d.id) FROM decisions d LEFT JOIN tokens t ON t.mint = d.mint
+         WHERE d.at >= ? GROUP BY d.mint) WHERE passed = 1 AND selected = 0 AND reasons LIKE '%AI research paused%' ORDER BY at DESC LIMIT ?`,
+      )
+      .all(sinceIso, limit) as { mint: string; symbol: string | null; at: string }[];
+    const ranSince = this.db.prepare("SELECT 1 FROM research_runs WHERE mint = ? AND started_at >= ? LIMIT 1");
+    for (const d of waiting) {
+      if (ranSince.get(d.mint, d.at)) continue;
+      out.push({ mint: d.mint, symbol: d.symbol, at: d.at, state: "waiting", detail: WAITING, verdict: null, memoId: null });
+    }
+    // One "waiting" row per token: the newest. Repeated probes while Claude is down aren't separate events.
+    const seenWaiting = new Set<string>();
+    return out
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .filter((r) => {
+        if (r.state !== "waiting" && r.state !== "paused") return true;
+        if (seenWaiting.has(r.mint)) return false;
+        seenWaiting.add(r.mint);
+        return true;
+      })
+      .slice(0, limit);
   }
 
   /** The agent's latest triage decision and research run for one token, for the token page. */
   trail(mint: string): AgentTrail {
     const arr = (j: string | null) => { try { const v = JSON.parse(j ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return j ? [j] : []; } };
-    const d = this.db.prepare("SELECT at, trigger, passed, selected, score, reasons FROM decisions WHERE mint = ? ORDER BY at DESC LIMIT 1").get(mint) as
+    const d = this.db.prepare("SELECT at, trigger, passed, selected, score, reasons FROM decisions WHERE mint = ? ORDER BY at DESC, id DESC LIMIT 1").get(mint) as
       | { at: string; trigger: string | null; passed: number; selected: number; score: number; reasons: string } | undefined;
     const r = this.db.prepare("SELECT started_at, finished_at, memo_dir, status, verdict, approved, gate_reasons, error FROM research_runs WHERE mint = ? ORDER BY started_at DESC LIMIT 1").get(mint) as
       | { started_at: string; finished_at: string | null; memo_dir: string | null; status: string; verdict: string | null; approved: number | null; gate_reasons: string | null; error: string | null } | undefined;
     return {
       decision: d ? { at: d.at, trigger: d.trigger, passed: d.passed === 1, selected: d.selected === 1, score: d.score, reasons: arr(d.reasons) } : null,
       symbol: (this.db.prepare("SELECT symbol FROM tokens WHERE mint = ?").get(mint) as { symbol: string | null } | undefined)?.symbol ?? null,
-      run: r ? { at: r.started_at, finishedAt: r.finished_at, memoId: r.memo_dir ? r.memo_dir.split(/[\\/]/).pop()! : null, status: r.status, verdict: r.verdict, approved: r.approved === null ? null : r.approved === 1, gateReasons: arr(r.gate_reasons), error: r.error } : null,
+      run: r ? { at: r.started_at, finishedAt: r.finished_at, memoId: r.memo_dir ? r.memo_dir.split(/[\\/]/).pop()! : null, status: aiPausedRun(r.status, r.error) ? "paused" : r.status, verdict: r.verdict, approved: r.approved === null ? null : r.approved === 1, gateReasons: arr(r.gate_reasons), error: r.error } : null,
     };
   }
 
@@ -495,8 +542,10 @@ export class Store {
       researched: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'done'"),
       approved: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'done' AND approved = 1"),
       heldBack: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'done' AND approved = 0"),
-      failed: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'failed'"),
-      researchedAll: one("SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ?"),
+      failed: one(`SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND status = 'failed' AND ${NOT_AI_PAUSE}`),
+      /** Runs stopped because Claude couldn't serve requests. They aren't research, so the funnel leaves them out. */
+      aiPaused: one(`SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND NOT (${NOT_AI_PAUSE})`),
+      researchedAll: one(`SELECT COUNT(*) AS n FROM research_runs WHERE started_at >= ? AND ${NOT_AI_PAUSE}`),
     };
   }
 

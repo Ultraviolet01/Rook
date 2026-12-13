@@ -160,6 +160,17 @@ describe("runCycle", () => {
     });
     expect(calls).toBe(1); // the second selected token isn't tried
     expect(r2.researched).toEqual([]);
+    // The outage isn't a finding about the tokens: no failed run, and every token that was queued keeps its
+    // triage result, marked as waiting for AI research.
+    expect(store2.db.prepare("SELECT status FROM research_runs").all().map((x: any) => x.status)).toEqual(["paused"]);
+    const queued = r2.decisions.filter((d) => d.selected).map((d) => d.candidate.mint);
+    expect(queued.length).toBeGreaterThan(1);
+    for (const m of queued) {
+      const t = store2.trail(m).decision!;
+      expect([t.passed, t.selected, t.reasons.at(-1)]).toEqual([true, false, "AI research paused: temporarily unavailable"]);
+    }
+    expect(store2.activity(new Date(NOW - 3_600_000).toISOString()).filter((a) => queued.includes(a.mint)).map((a) => a.state))
+      .toEqual(queued.map(() => "waiting"));
     store.close(); store2.close();
   });
 
