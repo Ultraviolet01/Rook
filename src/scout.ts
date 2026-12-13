@@ -93,7 +93,8 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
 
   const researched: CycleResult["researched"] = [];
   if (d.research) {
-    for (const dec of decisions.filter((x) => x.selected)) {
+    const queue = decisions.filter((x) => x.selected);
+    for (const [qi, dec] of queue.entries()) {
       const c = dec.candidate;
       const runId = d.store.startRun(c.mint, dec.trigger, new Date(now()).toISOString());
       try {
@@ -105,9 +106,14 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
       } catch (e) {
         const msg = (e as Error).message;
         if ((e as Error).name === "AiUnavailable") {
-          // Claude stopped answering mid-cycle: drop this run and leave the rest of the queue for later.
-          d.store.finishRun(runId, new Date(now()).toISOString(), { status: "failed", error: msg });
-          log(`  ${msg} Skipping the rest of this cycle's research.`);
+          // Claude stopped answering mid-cycle (credit, key, rate limit). That's not a finding about the token:
+          // the run is stored as paused, not failed, and this token and the rest of the queue keep their triage
+          // result, marked as waiting for AI research. They're picked again once Claude answers.
+          const pausedAt = new Date(now()).toISOString();
+          d.store.finishRun(runId, pausedAt, { status: "paused", error: msg });
+          for (const q of queue.slice(qi))
+            d.store.recordDecision({ ...q, selected: false, reasons: [...q.reasons, "AI research paused: temporarily unavailable"] }, pausedAt);
+          log(`  ${msg} ${queue.length - qi} token(s) wait for AI research; triage and safety checks keep running.`);
           break;
         }
         d.store.finishRun(runId, new Date(now()).toISOString(), { status: "failed", error: msg });

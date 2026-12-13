@@ -233,6 +233,8 @@ ${m?.why ? `<p class="why">${esc(m.why)}</p>` : ""}
 
 const STATE: Record<string, [string, string]> = {
   alerted: ["Approved", "up"], held: ["Held back", "amb"], researching: ["Researching", "vio"], failed: ["Failed", "dn"], dropped: ["Dropped", "m"],
+  // AI research paused (no Claude credit, rate limit): the token's own result stands; only the memo waits.
+  waiting: ["Passed", "blu"], paused: ["Not researched", "m"],
 };
 const VCOL: Record<string, string> = { "Strong early signals": "up", "Worth watching": "blu", "Interesting but wait": "amb", "High risk": "dn" };
 
@@ -250,6 +252,7 @@ function activityTab(o: Overview) {
   });
   return `<h1>Agent activity</h1><p class="sub">What Rook looked at in the last 24 hours</p>
 <div class="card lift funnel"><div class="top"><span>FUNNEL · LAST 24 HOURS</span></div>${bar(seen, "Seen", 0.35)}${bar(researched, "Researched", 0.65)}${bar(alerted, "Approved", 1)}</div>
+${o.scout.lastHour.aiPaused ? `<p class="fnote amb">AI research was paused in the last hour, so memos are on hold. Rook keeps watching, triaging and running the safety checks; tokens that pass show as Passed and get a memo once the AI answers again.</p>` : ""}
 <p class="fnote">Approved means the memo passed Rook's checks. It reaches your Telegram only if its verdict is switched on in Settings. Tap any token to see what Rook found.</p>
 <div class="acts">${rows.join("") || `<div class="card empty">Nothing yet. Rook checks for new tokens every few minutes.</div>`}</div>`;
 }
@@ -433,6 +436,11 @@ function trailBox(t: AgentTrail | undefined, sym: string) {
   let head = "", why = "", list = "", ok = false;
   if (runNewer && r) {
     if (r.status === "running") { head = "Researching now"; why = `Rook is researching ${esc(sym)}.`; }
+    else if (r.status === "paused") {
+      head = "Waiting for AI"; ok = true;
+      why = `Rook's AI research was temporarily unavailable when it tried to write a memo for ${esc(sym)}, so there's no memo yet. That isn't a finding about the token. Rook retries while the token stays in its feed, or press Research once the AI is back.`;
+      if (d) list = d.reasons.filter((x) => !x.startsWith("AI research paused")).map((x) => `<li>${esc(x)}</li>`).join("");
+    }
     else if (r.status === "failed") { head = "Research failed"; why = esc(r.error ?? "The research run didn't finish."); }
     else if (r.approved) { head = "Approved"; ok = true; why = `The memo passed every check${r.verdict ? `. Verdict: <b>${esc(r.verdict)}</b>` : ""}. It's sent to people whose alert settings include that verdict.`; }
     else { head = "Held back"; why = "Rook researched it, but the memo failed Rook's own checks, so it wasn't sent to anyone:"; list = r.gateReasons.map((x) => `<li>${esc(x)}</li>`).join(""); }
