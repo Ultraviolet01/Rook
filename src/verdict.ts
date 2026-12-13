@@ -73,27 +73,35 @@ const fmt = (n: number) => Math.round(n * 10) / 10;
  */
 function holdersFromBreakdown(ledger: EvidenceLedger): Check | null {
   const d = ledger.all().filter((e) => e.tool === "solana_holder_breakdown").at(-1)?.data as
-    | { walletTop10Pct?: number; top10UpperBoundPct?: number; excluded?: { label: string; pctOfSupply: number }[]; unclassifiedPct?: number; accountsListed?: number }
+    | { complete?: boolean; walletTop10Pct?: number; top10UpperBoundPct?: number | null; excluded?: { label: string; pctOfSupply: number }[]; unclassifiedPct?: number; accountsListed?: number; ownersScanned?: number | null }
     | undefined;
   if (!d) return null;
   const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 100.0001;
-  if (!ok(d.walletTop10Pct) || !ok(d.top10UpperBoundPct) || !ok(d.unclassifiedPct) || !Array.isArray(d.excluded) || !d.accountsListed) return null;
+  if (!ok(d.walletTop10Pct) || !ok(d.unclassifiedPct) || !Array.isArray(d.excluded) || !d.accountsListed) return null;
+  const complete = d.complete === true && ok(d.top10UpperBoundPct);
   const pools = d.excluded.length ? d.excluded.map((g) => `${g.label} ${fmt(g.pctOfSupply)}%`).join(", ") : "none";
   const disclose = `excluded as pools or curves: ${pools}; unclassified: ${fmt(d.unclassifiedPct)}% of supply`;
   const w = fmt(d.walletTop10Pct);
+  const basis = complete ? `all ${d.ownersScanned ?? "the"} holders read` : "estimate from Solana's 20 largest token accounts";
+  // The wallets Rook can see are a lower bound, so above the threshold is high concentration either way.
   if (d.walletTop10Pct > MAX_TOP10_SHARE_PCT)
-    return { id: "holders", label: HOLDERS_LABEL, status: "warn", detail: `high concentration: top 10 wallets hold ${w}% of supply (${disclose})` };
-  if (d.top10UpperBoundPct <= MAX_TOP10_SHARE_PCT)
-    return { id: "holders", label: HOLDERS_LABEL, status: "pass", detail: `top 10 wallets hold ${w}% of supply (${disclose})` };
+    return { id: "holders", label: HOLDERS_LABEL, status: "warn", detail: `high concentration: top 10 wallets hold ${complete ? "" : "at least "}${w}% of supply (${basis}; ${disclose})` };
+  if (!complete)
+    return {
+      id: "holders", label: HOLDERS_LABEL, status: "unknown",
+      detail: `holder concentration unclear: top 10 wallets hold about ${w}% of supply, but the full holder list wasn't available, so this isn't counted as a pass (${basis}; ${disclose})`,
+    };
+  if ((d.top10UpperBoundPct as number) <= MAX_TOP10_SHARE_PCT)
+    return { id: "holders", label: HOLDERS_LABEL, status: "pass", detail: `top 10 wallets hold ${w}% of supply (${basis}; ${disclose})` };
   return {
     id: "holders", label: HOLDERS_LABEL, status: "unknown",
-    detail: `holder concentration unclear: top 10 wallets hold ${w}% of supply, but unclassified accounts could take it to ${fmt(d.top10UpperBoundPct)}% (${disclose})`,
+    detail: `holder concentration unclear: top 10 wallets hold ${w}% of supply, but unclassified accounts could take it to ${fmt(d.top10UpperBoundPct as number)}% (${basis}; ${disclose})`,
   };
 }
 
 /**
- * Without a breakdown: Solana's largest token accounts as listed, pools not separated. Pools only add to the
- * figure, so a reading at or below the threshold passes; above it, pools can't be told from wallets, so it's unknown.
+ * Without a breakdown: Solana's largest token accounts as listed, pools not separated. Never a pass: it's a sample,
+ * so a wallet spread over smaller accounts can be missed; and above the threshold, pools can't be told from wallets.
  */
 function holdersFromAccounts(ledger: EvidenceLedger): Check {
   const d = ledger.all().filter((e) => e.tool === "solana_largest_accounts").at(-1)?.data as { top10PctOfSupply?: number | null; accounts?: unknown } | undefined;
@@ -104,7 +112,7 @@ function holdersFromAccounts(ledger: EvidenceLedger): Check {
   const pct = Math.round(raw * 10) / 10;
   return pct > MAX_TOP10_SHARE_PCT
     ? { id: "holders", label: HOLDERS_LABEL, status: "unknown", detail: `holder concentration unclear: top 10 token accounts hold ${pct}%, but pools weren't told apart from wallets` }
-    : { id: "holders", label: HOLDERS_LABEL, status: "pass", detail: `top 10 token accounts hold ${pct}% at most, pools included (accounts, not wallets)` };
+    : { id: "holders", label: HOLDERS_LABEL, status: "unknown", detail: `holder concentration unclear: the 10 largest token accounts hold ${pct}%, but that's a sample, not the full holder list (accounts, not wallets)` };
 }
 
 /** The checklist shown with every verdict ("4 of 5 checks passed"). Unknown means unverified, never safe. */
@@ -142,7 +150,7 @@ export function runChecks(ledger: EvidenceLedger): Check[] {
     holdersFromBreakdown(ledger) ??
       (top10 !== null
         ? top10 <= MAX_TOP10_SHARE_PCT
-          ? { id: "holders", label: HOLDERS_LABEL, status: "pass", detail: `top 10 holders hold ${top10}% at most, pools included` }
+          ? { id: "holders", label: HOLDERS_LABEL, status: "unknown", detail: `holder concentration unclear: CoinGecko's top 10 holders hold ${top10}%, but Rook couldn't check that against the full holder list` }
           : { id: "holders", label: HOLDERS_LABEL, status: "unknown", detail: `holder concentration unclear: CoinGecko's top 10 holders hold ${top10}%, but pools weren't told apart from wallets` }
         : holdersFromAccounts(ledger)),
   ];

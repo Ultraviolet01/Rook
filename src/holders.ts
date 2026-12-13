@@ -13,24 +13,38 @@ import { createHash } from "node:crypto";
  *   pool_base_token_account and pool_quote_token_account stored in the Pool account (docs/PUMP_SWAP_README.md).
  * - Raydium AMM v4: program 675k…1Mp8; vault authority PDA ["amm authority"] (raydium-io/raydium-amm, processor.rs).
  * - Raydium CPMM: program CPMM…qKP1C; vault authority PDA ["vault_and_lp_mint_auth_seed"] (raydium-io/raydium-cp-swap).
- * - Raydium CLMM: program CAMM…rWqK; vaults are owned by the pool_state account (raydium-io/raydium-clmm, create_pool.rs).
- * - Orca Whirlpools: program whirL…tyCc; vaults are owned by the whirlpool account (orca-so/whirlpools, initialize_pool.rs).
+ * - Raydium CLMM: program CAMM…rWqK; PoolState account (Anchor discriminator, packed layout) with token_vault_0/1 at
+ *   bytes 137 and 169 (raydium-io/raydium-clmm, states/pool.rs).
+ * - Orca Whirlpools: program whirL…tyCc; Whirlpool account with token_vault_a/b at bytes 133 and 213
+ *   (orca-so/whirlpools, state/whirlpool.rs).
  * - Meteora DAMM v2: program cpamd…sGG; vault authority PDA ["pool_authority"] (MeteoraAg/damm-v2, constants.rs).
- * - Meteora DLMM: program LBUZ…xo (MeteoraAg/dlmm-sdk constants); counted when the owner account belongs to that program.
+ * - Meteora DLMM: program LBUZ…xo; LbPair account (discriminator from the IDL) with reserve_x/y at bytes 152 and 184
+ *   (MeteoraAg/dlmm-sdk, idls/dlmm.json).
+ * For CLMM, Whirlpools, DLMM and PumpSwap the token account only counts as a pool when the owner is that program's pool
+ * account (checked by its discriminator) and the token account is one of the vaults recorded in it. Anything else
+ * owned by these programs (reward vaults, other program accounts) stays unclassified.
  */
 
 export const PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
 export const PUMP_AMM_PROGRAM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
 export const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const BONDING_CURVE_DISC = [23, 183, 248, 55, 96, 216, 172, 96];
-const POOL_DISC = [241, 154, 109, 4, 17, 177, 109, 188];
 
-/** DEX programs whose pool vaults are owned by a data account of the program itself. */
-const OWNER_PROGRAMS: Record<string, { kind: HolderKind; label: string }> = {
-  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { kind: "dex_pool", label: "Raydium CLMM pool" },
-  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { kind: "dex_pool", label: "Orca Whirlpool" },
-  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { kind: "dex_pool", label: "Meteora DLMM pool" },
+/**
+ * Pools whose vaults are owned by the pool account itself: the program, the pool account's discriminator
+ * (sha256("account:<Name>")[0..8], the Anchor rule, which matches the discriminators in the Pump, PumpSwap and DLMM
+ * IDLs) and the byte offsets of the two vault addresses in the pool account.
+ */
+const POOL_LAYOUTS: Record<string, { kind: HolderKind; label: string; name: string; disc: number[]; vaults: [number, number] }> = {
+  [PUMP_AMM_PROGRAM]: { kind: "pumpswap_pool", label: "PumpSwap pool", name: "PumpSwap", disc: [241, 154, 109, 4, 17, 177, 109, 188], vaults: [139, 171] },
+  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { kind: "dex_pool", label: "Raydium CLMM pool", name: "Raydium CLMM", disc: [247, 237, 227, 245, 215, 195, 222, 70], vaults: [137, 169] },
+  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { kind: "dex_pool", label: "Orca Whirlpool", name: "Orca Whirlpools", disc: [63, 149, 209, 12, 225, 128, 99, 9], vaults: [133, 213] },
+  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { kind: "dex_pool", label: "Meteora DLMM pool", name: "Meteora DLMM", disc: [33, 11, 49, 98, 181, 101, 177, 13], vaults: [152, 184] },
 };
+/** How many bytes of each owner account to read: enough for every vault offset above. */
+export const OWNER_DATA_LEN = 256;
+/** Pool account layouts, exported for tests. */
+export const POOL_LAYOUT = POOL_LAYOUTS;
 
 /** DEX programs whose vaults are owned by one fixed program address (a PDA with no data). */
 const AUTHORITY_SEEDS: { program: string; seed: string; label: string }[] = [
@@ -129,10 +143,15 @@ function authorityLabels(): Map<string, string> {
   return authorities;
 }
 
+const curves = new Map<string, string>();
 export function bondingCurveAddress(mint: string): string {
+  const hit = curves.get(mint);
+  if (hit) return hit;
   const m = pubkeyBytes(mint);
   if (!m) throw new Error(`bad mint ${mint}`);
-  return findProgramAddress([utf8("bonding-curve"), m], PUMP_PROGRAM);
+  const a = findProgramAddress([utf8("bonding-curve"), m], PUMP_PROGRAM);
+  curves.set(mint, a);
+  return a;
 }
 
 // ---------- classification ----------
@@ -156,12 +175,21 @@ export interface ClassifiedAccount {
 
 export interface HolderBreakdown {
   supply: number;
-  /** How many token accounts Solana listed (it lists at most 20). */
+  /**
+   * True when every token account of the mint was read and their balances add up to the supply. Only then is the
+   * top 10 measured across all holders. Otherwise the figures come from Solana's 20 largest token accounts and are
+   * an estimate: a wallet holding through several smaller accounts can be missed.
+   */
+  complete: boolean;
+  /** Token accounts the figures are built from (all the mint's accounts when complete, up to 20 otherwise). */
   accountsListed: number;
-  /** Top 10 wallet owners' share of total supply, with each owner's token accounts added together. */
+  /** When complete: how many token accounts and distinct owners the mint has. */
+  accountsScanned: number | null;
+  ownersScanned: number | null;
+  /** Top 10 wallet owners' share of total supply, with each owner's token accounts added together. A lower bound when not complete. */
   walletTop10Pct: number;
-  /** The most the top 10 holders could hold if every unclassified account were a wallet (and, when the list was cut at 20, every unlisted slot as large as the smallest listed account). */
-  top10UpperBoundPct: number;
+  /** When complete: the most the top 10 holders could hold if every unclassified owner were a wallet. Null for an estimate. */
+  top10UpperBoundPct: number | null;
   walletsCounted: number;
   /** Supply held by bonding curves and pools, left out of wallet concentration. Token balances only, not liquidity. */
   excluded: { label: string; kind: HolderKind; amount: number; pctOfSupply: number; accounts: string[] }[];
@@ -191,14 +219,13 @@ export function classifyAccount(
   if (owner) {
     if (owner.program === PUMP_PROGRAM && startsWith(owner.data, BONDING_CURVE_DISC))
       return { kind: "bonding_curve", owner: o, label: "Pump.fun bonding curve (another coin's curve holding this token)" };
-    if (owner.program === PUMP_AMM_PROGRAM && startsWith(owner.data, POOL_DISC)) {
-      const base = owner.data.length >= 171 ? b58encode(owner.data.slice(139, 171)) : null;
-      const quote = owner.data.length >= 203 ? b58encode(owner.data.slice(171, 203)) : null;
-      if (row.account === base || row.account === quote) return { kind: "pumpswap_pool", owner: o, label: "PumpSwap pool" };
-      return { kind: "unclassified", owner: o, label: "owned by a PumpSwap pool but not one of its vaults" };
+    const pool = POOL_LAYOUTS[owner.program];
+    if (pool) {
+      if (!startsWith(owner.data, pool.disc)) return { kind: "unclassified", owner: o, label: `owned by a ${pool.name} account that isn't a pool` };
+      const vaults = pool.vaults.map((at) => (owner.data.length >= at + 32 ? b58encode(owner.data.slice(at, at + 32)) : null));
+      if (vaults.includes(row.account)) return { kind: pool.kind, owner: o, label: pool.label };
+      return { kind: "unclassified", owner: o, label: `owned by a ${pool.label} but not one of its vaults` };
     }
-    const dex = OWNER_PROGRAMS[owner.program];
-    if (dex) return { kind: dex.kind, owner: o, label: dex.label };
     if (owner.program !== SYSTEM_PROGRAM) return { kind: "unclassified", owner: o, label: `owned by an account of program ${owner.program}` };
   }
   const ob = pubkeyBytes(o);
@@ -208,7 +235,10 @@ export function classifyAccount(
 }
 
 /** Put the classified accounts together into wallet concentration, excluded supply and unclassified supply. */
-export function breakdown(mint: string, supply: number, rows: LargeAccount[], tokens: (TokenAccountInfo | null)[], owners: Map<string, OwnerAccountInfo | null>): HolderBreakdown {
+export function breakdown(
+  mint: string, supply: number, rows: LargeAccount[], tokens: (TokenAccountInfo | null)[], owners: Map<string, OwnerAccountInfo | null>,
+  scan: { complete: boolean; accountsScanned?: number; ownersScanned?: number } = { complete: false },
+): HolderBreakdown {
   const pct = (a: number) => (supply > 0 ? (a / supply) * 100 : 0);
   const accounts: ClassifiedAccount[] = rows.map((row, i) => {
     const t = tokens[i] ?? null;
@@ -225,10 +255,8 @@ export function breakdown(mint: string, supply: number, rows: LargeAccount[], to
   const wallets = byOwner("wallet").sort((a, b) => b - a);
   const unclassified = byOwner("unclassified");
   const walletTop10 = wallets.slice(0, 10).reduce((s, a) => s + a, 0);
-  const candidates = [...wallets, ...unclassified].sort((a, b) => b - a);
-  let upper = candidates.slice(0, 10).reduce((s, a) => s + a, 0);
-  // Solana lists at most 20 accounts. If the list was full, unlisted accounts can each be as large as the smallest one listed.
-  if (rows.length >= 20 && candidates.length < 10) upper += (10 - candidates.length) * Math.min(...rows.map((r) => r.amount));
+  // Only a full scan bounds the top 10: from a sample, unlisted accounts (even of an owner already seen) could add any amount.
+  const upper = scan.complete ? [...wallets, ...unclassified].sort((a, b) => b - a).slice(0, 10).reduce((s, a) => s + a, 0) : null;
 
   const groups = new Map<string, HolderBreakdown["excluded"][number]>();
   for (const a of accounts.filter((x) => x.kind !== "wallet" && x.kind !== "unclassified")) {
@@ -240,15 +268,19 @@ export function breakdown(mint: string, supply: number, rows: LargeAccount[], to
   const excluded = [...groups.values()].map((g) => ({ ...g, pctOfSupply: r4(pct(g.amount)) })).sort((a, b) => b.amount - a.amount);
   return {
     supply,
+    complete: scan.complete,
     accountsListed: rows.length,
+    accountsScanned: scan.accountsScanned ?? null,
+    ownersScanned: scan.ownersScanned ?? null,
     walletTop10Pct: r4(pct(walletTop10)),
-    top10UpperBoundPct: r4(pct(upper)),
+    top10UpperBoundPct: upper === null ? null : r4(pct(upper)),
     walletsCounted: wallets.length,
     excluded,
     excludedPct: r4(excluded.reduce((s, g) => s + g.pctOfSupply, 0)),
     unclassifiedPct: r4(pct(unclassified.reduce((s, a) => s + a, 0))),
     accounts,
     note:
+      (scan.complete ? "Every token account of the mint read and added up per owner. " : "Estimate from Solana's 20 largest token accounts: a full holder list wasn't available. ") +
       "Token accounts resolved to their owners. Bonding-curve and pool balances are token balances held by those programs, " +
       "left out of wallet concentration; they are not a statement that the liquidity is locked or withdrawable. " +
       "Unclassified accounts are not counted as wallets. Exchange wallets can't be told apart from other wallets.",

@@ -1,5 +1,5 @@
 import { getJson, type FetchLike } from "./http.js";
-import { breakdown, type HolderBreakdown, type OwnerAccountInfo, type TokenAccountInfo } from "./holders.js";
+import { b58encode, breakdown, classifyAccount, OWNER_DATA_LEN, type HolderBreakdown, type OwnerAccountInfo, type TokenAccountInfo } from "./holders.js";
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
@@ -185,11 +185,91 @@ export class SolanaRpc {
   }
 
   /**
-   * The largest token accounts resolved to their owners and classified (wallet, bonding curve, pool, unclassified).
-   * If the owners can't be read, the accounts stay unclassified rather than being counted as wallets.
+   * Every token account of a mint (getProgramAccounts filtered by mint), as owner and balance. Throws unless the
+   * balances add up to the supply, so a partial answer is never taken for a complete one.
+   */
+  async allTokenAccounts(mint: string, tokenProgram: string, decimals: number, supply: number): Promise<{ account: string; owner: string; amount: number }[]> {
+    const filters: unknown[] = [{ memcmp: { offset: 0, bytes: mint } }];
+    if (tokenProgram === TOKEN_PROGRAM) filters.unshift({ dataSize: 165 });
+    const r = await this.listAccounts(tokenProgram, { encoding: "base64", filters, dataSlice: { offset: 32, length: 40 } });
+    const scale = 10 ** decimals;
+    const out = (r as { pubkey: string; account: { data: [string, string] } }[]).map((a) => {
+      const b = Buffer.from(a.account.data[0], "base64");
+      if (b.length < 40) throw new Error("getProgramAccounts returned a short account");
+      return { account: a.pubkey, owner: b58encode(new Uint8Array(b.subarray(0, 32))), amount: Number(b.readBigUInt64LE(32)) / scale };
+    });
+    const total = out.reduce((s, a) => s + a.amount, 0);
+    if (supply > 0 && Math.abs(total - supply) > supply * 0.001) throw new Error(`token accounts add up to ${total}, not the supply ${supply}: list incomplete`);
+    return out;
+  }
+
+  /**
+   * getProgramAccounts, tried once on each endpoint with a time limit. Many endpoints refuse it for the token
+   * programs or answer slowly for big tokens, so a failure here doesn't rest the endpoint for other calls.
+   */
+  private async listAccounts(programId: string, config: Record<string, unknown>, timeoutMs = 20_000): Promise<unknown[]> {
+    let lastErr = "no endpoint answered";
+    for (const url of this.urls) {
+      try {
+        const res = (await this.f(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getProgramAccounts", params: [programId, config] }),
+          signal: AbortSignal.timeout(timeoutMs),
+        })) as Response;
+        const body = (await res.json()) as { result?: unknown; error?: { message: string } };
+        if (res.ok && Array.isArray(body.result)) return body.result;
+        lastErr = body.error?.message ?? `HTTP ${res.status}`;
+      } catch (e) {
+        lastErr = (e as Error).message;
+      }
+    }
+    throw new Error(`getProgramAccounts unavailable: ${lastErr}`);
+  }
+
+  /** Owner accounts (program and first bytes of data), into the map. Missing accounts are null. */
+  private async ownerInfos(keys: string[], into: Map<string, OwnerAccountInfo | null>): Promise<void> {
+    const raw = await this.multipleAccounts(keys, { encoding: "base64", dataSlice: { offset: 0, length: OWNER_DATA_LEN } });
+    raw.forEach((a, i) => {
+      const b64 = Array.isArray(a?.data) ? String(a.data[0]) : "";
+      into.set(keys[i], a ? { program: a.owner, data: new Uint8Array(Buffer.from(b64, "base64")) } : null);
+    });
+  }
+
+  /**
+   * Holders resolved to owners and classified (wallet, bonding curve, pool, unclassified). Reads every token account
+   * of the mint when the RPC allows it; otherwise falls back to the 20 largest accounts and marks the result as an
+   * estimate. Owners that can't be read stay unclassified rather than being counted as wallets.
    */
   async holderBreakdown(mint: string): Promise<HolderBreakdown> {
     const m = await this.mint(mint);
+    let all: { account: string; owner: string; amount: number }[] | null = null;
+    try {
+      all = await this.allTokenAccounts(mint, m.tokenProgram, m.decimals, m.supply);
+    } catch { /* fall back to the largest accounts, as an estimate */ }
+    if (all) {
+      const byOwner = new Map<string, { account: string; owner: string; amount: number }[]>();
+      for (const a of all) byOwner.set(a.owner, [...(byOwner.get(a.owner) ?? []), a]);
+      const total = (o: string) => byOwner.get(o)!.reduce((s, a) => s + a.amount, 0);
+      const ranked = [...byOwner.keys()].filter((o) => total(o) > 0).sort((a, b) => total(b) - total(a));
+      // Classify owners from the largest down until 10 of them could be holders (wallets or unclassified):
+      // anyone further down holds less, so can't change the top 10.
+      const owners = new Map<string, OwnerAccountInfo | null>();
+      const considered: string[] = [];
+      let candidates = 0;
+      for (let i = 0; i < ranked.length && candidates < 10; i += 100) {
+        const batch = ranked.slice(i, i + 100);
+        try { await this.ownerInfos(batch, owners); } catch { /* unread owners stay unclassified */ }
+        for (const o of batch) {
+          if (candidates >= 10) break;
+          considered.push(o);
+          const kinds = byOwner.get(o)!.map((a) => classifyAccount(mint, a, { owner: o, mint, amount: a.amount }, owners.get(o)).kind);
+          if (kinds.some((k) => k === "wallet" || k === "unclassified")) candidates++;
+        }
+      }
+      const accts = considered.flatMap((o) => byOwner.get(o)!);
+      return breakdown(mint, m.supply, accts, accts.map((a) => ({ owner: a.owner, mint, amount: a.amount })), owners, { complete: true, accountsScanned: all.length, ownersScanned: byOwner.size });
+    }
     const r = (await this.call("getTokenLargestAccounts", [mint])) as { value: { address: string; uiAmount: number | null }[] };
     const rows = r.value.map((a) => ({ account: a.address, amount: a.uiAmount ?? 0 }));
     let tokens: (TokenAccountInfo | null)[] = rows.map(() => null);
@@ -204,15 +284,9 @@ export class SolanaRpc {
     const owners = new Map<string, OwnerAccountInfo | null>();
     const ownerKeys = [...new Set(tokens.filter((t): t is TokenAccountInfo => t !== null).map((t) => t.owner))];
     if (ownerKeys.length) {
-      try {
-        const raw = await this.multipleAccounts(ownerKeys, { encoding: "base64", dataSlice: { offset: 0, length: 203 } });
-        raw.forEach((a, i) => {
-          const b64 = Array.isArray(a?.data) ? String(a.data[0]) : "";
-          owners.set(ownerKeys[i], a ? { program: a.owner, data: new Uint8Array(Buffer.from(b64, "base64")) } : null);
-        });
-      } catch { /* owner accounts unread: those accounts stay unclassified */ }
+      try { await this.ownerInfos(ownerKeys, owners); } catch { /* owner accounts unread: those accounts stay unclassified */ }
     }
-    return breakdown(mint, m.supply, rows, tokens, owners);
+    return breakdown(mint, m.supply, rows, tokens, owners, { complete: false });
   }
 }
 

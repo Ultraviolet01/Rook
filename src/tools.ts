@@ -317,7 +317,7 @@ export const TOOLS = [
   }),
   def({
     name: "solana_holder_breakdown",
-    description: "Holder concentration with pools taken out: Solana's 20 largest token accounts resolved to their owners and sorted into wallets, Pump.fun bonding curves, PumpSwap and other DEX pools, and unclassified accounts. Gives the top 10 wallets' share of supply, the supply held by pools and curves (a token balance, not locked or withdrawable liquidity) and the supply that couldn't be classified.",
+    description: "Holder concentration with pools taken out: every token account of the mint (or, if the RPC won't list them, the 20 largest, marked as an estimate) resolved to its owner and sorted into wallets, Pump.fun bonding curves, PumpSwap and other DEX pools, and unclassified accounts. Gives the top 10 wallets' share of supply, whether that covers all holders, the supply held by pools and curves (a token balance, not locked or withdrawable liquidity) and the supply that couldn't be classified.",
     schema: z.object({ address: solAddress }),
     jsonSchema: addressInput,
     run: async ({ address }, d) => {

@@ -7,8 +7,12 @@ function ledger(mint: { mintAuthority: string | null; freezeAuthority: string | 
   const l = new EvidenceLedger();
   l.add("onchain_token", "u", { total_reserve_in_usd: reserve });
   if (mint) l.add("solana_mint_account", "rpc", { ...mint, decimals: 6, supply: 1 });
-  if (holders) l.add("onchain_top_holders", "u", { holders: [{ percentage: "9.5" }, { percentage: "6" }] });
+  if (holders) l.add("solana_holder_breakdown", "rpc", full({ walletTop10Pct: 15.5, top10UpperBoundPct: 15.5 }));
   return l;
+}
+/** An on-chain breakdown built from every token account of the mint. */
+function full(o: Record<string, unknown> = {}) {
+  return { complete: true, walletTop10Pct: 12, top10UpperBoundPct: 12, excluded: [], unclassifiedPct: 0, accountsListed: 30, ownersScanned: 900, ...o };
 }
 const clean = { mintAuthority: null, freezeAuthority: null };
 const live = { mintAuthority: "Auth1111111111111111111111111111111111111111", freezeAuthority: null };
@@ -59,11 +63,34 @@ describe("verdict", () => {
     expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "unknown" });
     expect(runChecks(l).find((c) => c.id === "holders")!.detail).toMatch(/pools weren't told apart from wallets/);
   });
+  it("never passes on CoinGecko's top 10 alone, since it can't be checked against the full holder list", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_top_holders", "u", { holders: [{ percentage: "9.5" }, { percentage: "6" }] });
+    const h = runChecks(l).find((c) => c.id === "holders")!;
+    expect(h.status).toBe("unknown");
+    expect(h.detail).toMatch(/full holder list/);
+  });
   it("prefers the on-chain breakdown, which leaves pools out", () => {
     const l = new EvidenceLedger();
     l.add("onchain_top_holders", "u", { holders: [{ percentage: "60" }, { percentage: "8" }] });
-    l.add("solana_holder_breakdown", "rpc", { walletTop10Pct: 12, top10UpperBoundPct: 12, excluded: [{ label: "PumpSwap pool", pctOfSupply: 56 }], unclassifiedPct: 0, accountsListed: 20 });
+    l.add("solana_holder_breakdown", "rpc", full({ excluded: [{ label: "PumpSwap pool", pctOfSupply: 56 }] }));
     expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "pass" });
+  });
+  it("passes only a breakdown built from every token account; a sample of the largest 20 is an estimate", () => {
+    const sample = new EvidenceLedger();
+    sample.add("solana_holder_breakdown", "rpc", full({ complete: false, top10UpperBoundPct: null, accountsListed: 20, ownersScanned: null }));
+    const h = runChecks(sample).find((c) => c.id === "holders")!;
+    expect(h.status).toBe("unknown");
+    expect(h.detail).toMatch(/about 12%/);
+    expect(h.detail).toMatch(/full holder list wasn't available/);
+    // A sample still shows high concentration: what it sees is a lower bound.
+    const heavy = new EvidenceLedger();
+    heavy.add("solana_holder_breakdown", "rpc", full({ complete: false, walletTop10Pct: 40, top10UpperBoundPct: null, accountsListed: 20 }));
+    expect(runChecks(heavy).find((c) => c.id === "holders")).toMatchObject({ status: "warn", detail: expect.stringMatching(/at least 40%/) });
+    // An older breakdown with no complete flag is treated as a sample.
+    const old = new EvidenceLedger();
+    old.add("solana_holder_breakdown", "rpc", { walletTop10Pct: 12, top10UpperBoundPct: 12, excluded: [], unclassifiedPct: 0, accountsListed: 20 });
+    expect(runChecks(old).find((c) => c.id === "holders")!.status).toBe("unknown");
   });
   it("fails a live transfer-fee authority and blocks positive verdicts (shape from a live Token-2022 mint)", () => {
     const l = ledger(null);
@@ -119,9 +146,9 @@ describe("holder fallback from Solana token accounts", () => {
   const acct = (top10PctOfSupply: unknown, accounts: unknown = [{ account: "A1", amount: 1, pctOfSupply: 1 }]) => {
     const l = new EvidenceLedger(); l.add("solana_largest_accounts", "rpc", { top10PctOfSupply, accounts }); return runChecks(l).find((c) => c.id === "holders")!;
   };
-  it("passes a complete reading at or below the threshold, and says it counts accounts", () => {
+  it("treats a reading at or below the threshold as unclear, since it's a sample of the largest accounts", () => {
     const h = acct(12.3);
-    expect(h.status).toBe("pass"); expect(h.detail).toMatch(/accounts, not wallets/);
+    expect(h.status).toBe("unknown"); expect(h.detail).toMatch(/sample, not the full holder list \(accounts, not wallets\)/);
   });
   it("calls a reading above the threshold unclear, since pools aren't separated in it", () => {
     const h = acct(61.24);
@@ -243,7 +270,7 @@ describe("blocker policy: independent expected outcomes (review round 8)", () =>
   });
   it("warnings block Strong early signals but not Worth watching", () => {
     const l = mk({ holders: null });
-    l.add("solana_holder_breakdown", "rpc", { walletTop10Pct: 40, top10UpperBoundPct: 40, excluded: [], unclassifiedPct: 0, accountsListed: 20 });
+    l.add("solana_holder_breakdown", "rpc", full({ walletTop10Pct: 40, top10UpperBoundPct: 40 }));
     expect(checkVerdict("**Verdict:** Worth watching.", l)).toEqual([]);
     expect(checkVerdict("**Verdict:** Strong early signals.", l).some((i) => /warnings/.test(i.reason))).toBe(true);
   });
