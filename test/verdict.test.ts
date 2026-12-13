@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EvidenceLedger } from "../src/evidence.js";
 import { computeSignals, type Candle } from "../src/signals.js";
-import { alertBlockers, checkVerdict, gate, parseVerdict, runChecks, summarizeChecks, top10Threshold } from "../src/verdict.js";
+import { alertBlockers, calledLine, checkVerdict, gate, parseVerdict, runChecks, summarizeChecks, top10Threshold, valuationAtCall } from "../src/verdict.js";
 
 function ledger(mint: { mintAuthority: string | null; freezeAuthority: string | null } | null, reserve = "250000", holders = true) {
   const l = new EvidenceLedger();
@@ -273,5 +273,35 @@ describe("blocker policy: independent expected outcomes (review round 8)", () =>
     l.add("solana_holder_breakdown", "rpc", full({ walletTop10Pct: 40, top10UpperBoundPct: 40 }));
     expect(checkVerdict("**Verdict:** Worth watching.", l)).toEqual([]);
     expect(checkVerdict("**Verdict:** Strong early signals.", l).some((i) => /warnings/.test(i.reason))).toBe(true);
+  });
+});
+
+describe("valuation when called", () => {
+  const M = "Mint111111111111111111111111111111111111111";
+  it("uses the market cap when CoinGecko gives one", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token", "u", { market_cap_usd: "2500000", fdv_usd: "4000000" });
+    expect(valuationAtCall(l, M)).toEqual({ usd: 2_500_000, kind: "market cap" });
+  });
+  it("falls back to FDV, labelled as FDV, when there is no market cap", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token", "u", { market_cap_usd: null, fdv_usd: "1240000" });
+    const v = valuationAtCall(l, M);
+    expect(v).toEqual({ usd: 1_240_000, kind: "FDV" });
+    expect(calledLine(v!)).toBe("FDV when called: $1.24M");
+  });
+  it("reads the pool's figures only when this token is the pool's base token", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token_pools", "u", [
+      { base_token: "solana_OtherMint", market_cap_usd: "9000000", fdv_usd: "9000000" },
+      { base_token: `solana_${M}`, market_cap_usd: null, fdv_usd: "84500" },
+    ]);
+    expect(valuationAtCall(l, M)).toEqual({ usd: 84_500, kind: "FDV" });
+    expect(calledLine(valuationAtCall(l, M)!)).toBe("FDV when called: $84.5K");
+  });
+  it("records nothing when no source has a figure", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token", "u", { market_cap_usd: null, fdv_usd: null });
+    expect(valuationAtCall(l, M)).toBeNull();
   });
 });

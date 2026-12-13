@@ -6,7 +6,7 @@ import type { EvidenceLedger } from "./evidence.js";
 import { type ChatSettings, type Store } from "./store.js";
 import { renderPortfolio, type WalletAnalytics } from "./wallet.js";
 import { esc, type Keyboard, type TelegramApi, type TgCallback, type TgMessage, type TgUpdate } from "./telegram.js";
-import { alertBlockers, runChecks, securityFacts, summarizeChecks, VERDICTS, type Check, type Verdict } from "./verdict.js";
+import { alertBlockers, calledLine, runChecks, securityFacts, summarizeChecks, valuationAtCall, VERDICTS, type CallValuation, type Check, type Verdict } from "./verdict.js";
 
 export const VERDICT_ICON: Record<Verdict, string> = {
   "Strong early signals": "▲",
@@ -36,6 +36,8 @@ export interface MemoCard {
   memoUrl?: string;
   /** Sent while AI research was paused: the verdict comes from Rook's own checks and there is no AI memo. */
   memoPending?: boolean;
+  /** Market cap (or FDV when no market cap is available) when Rook made this call. */
+  calledAt?: CallValuation | null;
 }
 
 /** The connected wallet's position in a token, read from chain at alert time. */
@@ -63,6 +65,7 @@ export function toCard(mint: string, r: MemoResult, memoId?: string): MemoCard {
     sources: r.ledger.all().map((e) => ({ id: e.id, source: e.source })),
     supply: typeof mintAcc?.supply === "number" ? mintAcc.supply : null,
     memoId,
+    calledAt: valuationAtCall(r.ledger, mint),
   };
 }
 
@@ -93,6 +96,7 @@ export function checksCard(mint: string, ledger: EvidenceLedger, symbol?: string
     sources: ledger.all().map((e) => ({ id: e.id, source: e.source })),
     supply: typeof mintAcc?.supply === "number" ? mintAcc.supply : null,
     memoPending: true,
+    calledAt: valuationAtCall(ledger, mint),
   };
 }
 
@@ -112,6 +116,7 @@ export function marketLinks(mint: string): Keyboard[number] {
 export function renderCard(c: MemoCard, o: { watching?: boolean; holding?: Holding | null } = {}): { html: string; keyboard: Keyboard } {
   const head = c.verdict ? `${VERDICT_ICON[c.verdict]} ${c.verdict}` : "No verdict";
   const lines = [`<b>${esc(c.symbol)} · ${esc(head)}</b>`, esc(summarizeChecks(c.checks))];
+  if (c.calledAt) lines.push(`💰 ${esc(calledLine(c.calledAt))}`);
   if (o.holding && o.holding.amount > 0) {
     const pct = o.holding.pctOfSupply !== null ? ` (${o.holding.pctOfSupply}% of supply)` : "";
     lines.push(`👛 <b>You hold ${o.holding.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}${pct}</b>`);

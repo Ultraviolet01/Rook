@@ -66,7 +66,7 @@ describe("portfolio screen", () => {
       wallet: { address: null, error: null, analytics: null }, memos: [], alerts: [], watchlist: [],
       scout: { last24h: { tokensSeen: 0, passedTriage: 0, researched: 0, approved: 1, heldBack: 0, researchedAll: 0 }, lastHour: { tokensSeen: 0, researchedAll: 0, approved: 1 } },
       feed: [
-        { mint: "P", symbol: "PEND", at: "2026-12-10T12:00:00Z", kind: "memo", memoId: null, memo: null, verdict: "Worth watching" },
+        { mint: "P", symbol: "PEND", at: "2026-12-10T12:00:00Z", kind: "memo", memoId: null, memo: null, verdict: "Worth watching", calledAt: { usd: 1_240_000, kind: "FDV" } },
         { mint: "Q", symbol: "OLDR", at: "2026-12-10T11:00:00Z", kind: "memo", memoId: "m2", memo: { verdict: "High risk", why: "x", price: null, change24h: null, spark: [], poolCreatedAt: null, dex: null, sources: 3 }, verdict: null },
       ],
       activity: [], settings: { verdicts: ["Worth watching", "High risk"], watchHoldings: false, highRiskOnHeld: true, walletScan: "allowed" },
@@ -77,6 +77,9 @@ describe("portfolio screen", () => {
     expect(card("PEND")).toMatch(/^[^>]*data-v="watch"/);
     expect(card("PEND")).toContain("Worth watching");
     expect(card("OLDR")).toMatch(/^[^>]*data-v="risk"/);
+    // The figure saved with the alert; older alerts say it wasn't recorded rather than showing today's number.
+    expect(card("PEND")).toContain("FDV when called: $1.24M");
+    expect(card("OLDR")).toContain("Market cap when called: not recorded");
   });
 });
 
@@ -97,6 +100,16 @@ describe("agent activity feed", () => {
       ["DROP", "dropped", "Liquidity $3,000 < $15,000"],
     ]);
     expect(rows[1].memoId).toBe("OK-1");
+  });
+
+  it("saves the market cap when called with each run, and leaves older runs without one", () => {
+    const s = new Store(":memory:");
+    const t = (m: number) => new Date(Date.UTC(2026, 11, 10, 12, m)).toISOString();
+    const a = s.startRun("NEW", "new_pool", t(2));
+    s.finishRun(a, t(3), { status: "done", verdict: "Worth watching", memoDir: "", issues: 0, approved: true, gateReasons: [], calledAt: { usd: 84_500, kind: "FDV" } });
+    const b = s.startRun("OLD", "new_pool", t(1));
+    s.finishRun(b, t(1), { status: "done", verdict: "Worth watching", memoDir: "/m/OLD-1", issues: 0, approved: true, gateReasons: [] });
+    expect(s.approvedRuns(t(0)).map((r) => [r.mint, r.called_usd, r.called_kind])).toEqual([["NEW", 84_500, "FDV"], ["OLD", null, null]]);
   });
 
   it("doesn't show tokens as failed when only the AI research was paused", () => {

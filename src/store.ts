@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS decisions (
 CREATE TABLE IF NOT EXISTS research_runs (
   id INTEGER PRIMARY KEY, mint TEXT NOT NULL, trigger TEXT, started_at TEXT NOT NULL, finished_at TEXT,
   status TEXT NOT NULL, verdict TEXT, memo_dir TEXT, issues INTEGER, error TEXT,
-  approved INTEGER, gate_reasons TEXT
+  approved INTEGER, gate_reasons TEXT, called_usd REAL, called_kind TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_runs_mint ON research_runs (mint, started_at);
 CREATE TABLE IF NOT EXISTS chats (
@@ -148,6 +148,8 @@ export class Store {
     // Databases created before the gate existed get its columns added.
     const cols = (this.db.prepare("PRAGMA table_info(research_runs)").all() as { name: string }[]).map((c) => c.name);
     if (!cols.includes("approved")) this.db.exec("ALTER TABLE research_runs ADD COLUMN approved INTEGER; ALTER TABLE research_runs ADD COLUMN gate_reasons TEXT;");
+    // Market cap (or FDV) when Rook made the call; runs from before this was recorded keep NULL.
+    if (!cols.includes("called_usd")) this.db.exec("ALTER TABLE research_runs ADD COLUMN called_usd REAL; ALTER TABLE research_runs ADD COLUMN called_kind TEXT;");
     const wcols = (this.db.prepare("PRAGMA table_info(watches)").all() as { name: string }[]).map((c) => c.name);
     if (!wcols.includes("via_holdings")) this.db.exec("ALTER TABLE watches ADD COLUMN via_holdings INTEGER NOT NULL DEFAULT 0;");
   }
@@ -194,12 +196,16 @@ export class Store {
   finishRun(
     id: number,
     at: string,
-    f: { status: "done" | "failed" | "paused"; verdict?: string | null; approved?: boolean; gateReasons?: string[]; memoDir?: string; issues?: number; error?: string },
+    f: {
+      status: "done" | "failed" | "paused"; verdict?: string | null; approved?: boolean; gateReasons?: string[]; memoDir?: string; issues?: number; error?: string;
+      calledAt?: { usd: number; kind: "market cap" | "FDV" } | null;
+    },
   ) {
     this.db
-      .prepare("UPDATE research_runs SET finished_at = ?, status = ?, verdict = ?, memo_dir = ?, issues = ?, error = ?, approved = ?, gate_reasons = ? WHERE id = ?")
+      .prepare("UPDATE research_runs SET finished_at = ?, status = ?, verdict = ?, memo_dir = ?, issues = ?, error = ?, approved = ?, gate_reasons = ?, called_usd = ?, called_kind = ? WHERE id = ?")
       .run(at, f.status, f.verdict ?? null, f.memoDir ?? null, f.issues ?? null, f.error ?? null,
-        f.approved === undefined ? null : f.approved ? 1 : 0, f.gateReasons ? JSON.stringify(f.gateReasons) : null, id);
+        f.approved === undefined ? null : f.approved ? 1 : 0, f.gateReasons ? JSON.stringify(f.gateReasons) : null,
+        f.calledAt?.usd ?? null, f.calledAt?.kind ?? null, id);
   }
 
   /** Hours since the latest research run for this mint (not failed, not stopped by an AI outage), or null. */
@@ -455,10 +461,12 @@ export class Store {
   }
 
   /** Approved memos since a time, newest first: the gated memos the Alerts screen shows. */
-  approvedRuns(sinceIso: string, limit = 30): { mint: string; symbol: string | null; started_at: string; verdict: string | null; memo_dir: string | null }[] {
+  approvedRuns(sinceIso: string, limit = 30): {
+    mint: string; symbol: string | null; started_at: string; verdict: string | null; memo_dir: string | null; called_usd: number | null; called_kind: string | null;
+  }[] {
     return this.db
       .prepare(
-        "SELECT r.mint, t.symbol, r.started_at, r.verdict, r.memo_dir FROM research_runs r LEFT JOIN tokens t ON t.mint = r.mint WHERE r.status = 'done' AND r.approved = 1 AND r.started_at >= ? ORDER BY r.started_at DESC LIMIT ?",
+        "SELECT r.mint, t.symbol, r.started_at, r.verdict, r.memo_dir, r.called_usd, r.called_kind FROM research_runs r LEFT JOIN tokens t ON t.mint = r.mint WHERE r.status = 'done' AND r.approved = 1 AND r.started_at >= ? ORDER BY r.started_at DESC LIMIT ?",
       )
       .all(sinceIso, limit) as never;
   }

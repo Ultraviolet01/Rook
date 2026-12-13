@@ -91,6 +91,11 @@ describe("renderCard", () => {
     const { html } = renderCard(card({ checks }));
     for (const line of ["Holder concentration: Unknown", "Reason: Holder distribution unavailable", "Confidence: Limited", "Strong signal verification: Not established"]) expect(html).toContain(line);
   });
+  it("shows the market cap or FDV when called, and nothing when it wasn't recorded", () => {
+    expect(renderCard(card({ calledAt: { usd: 2_500_000, kind: "market cap" } })).html).toContain("Market cap when called: $2.5M");
+    expect(renderCard(card({ calledAt: { usd: 84_500, kind: "FDV" } })).html).toContain("FDV when called: $84.5K");
+    expect(renderCard(card()).html).not.toContain("when called");
+  });
   it("never offers a swap on High risk", () => {
     const { keyboard } = renderCard(card({ verdict: "High risk" }));
     expect(keyboard.flat().some((b) => b.text.includes("Swap"))).toBe(false);

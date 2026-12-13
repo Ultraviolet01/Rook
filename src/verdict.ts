@@ -37,6 +37,42 @@ export function securityFacts(ledger: EvidenceLedger) {
   };
 }
 
+/** The valuation an alert records: market cap when a source gives one, otherwise fully diluted value (FDV). */
+export interface CallValuation {
+  usd: number;
+  kind: "market cap" | "FDV";
+}
+
+/**
+ * Market cap at the moment Rook calls a token, read from the evidence it already fetched. CoinGecko only gives a
+ * market cap for tokens it lists (most new launches have none), so FDV (price x total supply) is the fallback,
+ * labelled as such. A pool's figures count only when the pool's base token is this mint.
+ */
+export function valuationAtCall(ledger: EvidenceLedger, mint: string): CallValuation | null {
+  const last = (tool: string) => ledger.all().filter((e) => e.tool === tool).at(-1)?.data as Record<string, any> | undefined;
+  const pos = (v: unknown) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  const tok = last("onchain_token") ?? {}, coin = last("coingecko_coin") ?? {};
+  const pools = last("onchain_token_pools");
+  const pool = (Array.isArray(pools) ? pools : []).find((p) => typeof p?.base_token === "string" && p.base_token.endsWith(`_${mint}`)) ?? {};
+  const mcap = pos(tok.market_cap_usd) ?? pos(coin.market_cap_usd) ?? pos(pool.market_cap_usd);
+  if (mcap !== null) return { usd: mcap, kind: "market cap" };
+  const fdv = pos(tok.fdv_usd) ?? pos(pool.fdv_usd) ?? pos(coin.fully_diluted_valuation_usd);
+  return fdv !== null ? { usd: fdv, kind: "FDV" } : null;
+}
+
+/** "$1.24M", "$84.5K": how cards show a valuation. */
+export function compactValuation(n: number): string {
+  if (n >= 1e9) return `$${+(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${+(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `$${+(n / 1e3).toFixed(1)}K`;
+  return `$${Math.round(n)}`;
+}
+
+/** "Market cap when called: $1.24M" or "FDV when called: $1.24M". */
+export function calledLine(v: CallValuation): string {
+  return `${v.kind === "FDV" ? "FDV" : "Market cap"} when called: ${compactValuation(v.usd)}`;
+}
+
 export const MIN_LIQUIDITY_FOR_STRONG = 50_000;
 export const MIN_LIQUIDITY = 15_000;
 /**

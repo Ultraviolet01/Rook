@@ -18,6 +18,8 @@ export interface Overview {
     mint: string; symbol: string | null; at: string; kind: "memo" | "drain"; memoId: string | null; memo: MemoSummary | null;
     /** The gated verdict stored with the run. Alerts sent from the safety checks alone have this but no memo yet. */
     verdict: string | null;
+    /** Market cap (or FDV) when Rook made the call; null for alerts from before this was recorded. */
+    calledAt: { usd: number; kind: "market cap" | "FDV" } | null;
   }[];
   /** Latest memo for each holding Rook has researched, by mint. */
   holdingMemos: Record<string, { memoId: string; verdict: string | null; approved: boolean; at: string }>;
@@ -86,12 +88,13 @@ function alertFeed(chatId: number, d: OverviewDeps, now: number): Overview["feed
     .filter((r) => r.verdict && settings.verdicts.includes(r.verdict))
     .map((r) => {
       const memoId = id(r.memo_dir);
-      return { mint: r.mint, symbol: r.symbol, at: r.started_at, kind: "memo" as const, memoId, memo: memoId && d.memoSummary ? d.memoSummary(memoId) : null, verdict: r.verdict };
+      return { mint: r.mint, symbol: r.symbol, at: r.started_at, kind: "memo" as const, memoId, memo: memoId && d.memoSummary ? d.memoSummary(memoId) : null, verdict: r.verdict,
+        calledAt: r.called_usd !== null && r.called_usd !== undefined ? { usd: r.called_usd, kind: r.called_kind === "FDV" ? ("FDV" as const) : ("market cap" as const) } : null };
     });
   const drains = d.store
     .recentAlerts(chatId)
     .filter((a) => a.kind === "drain")
-    .map((a) => ({ mint: a.mint, symbol: a.symbol, at: a.sent_at, kind: "drain" as const, memoId: null, memo: null, verdict: null }));
+    .map((a) => ({ mint: a.mint, symbol: a.symbol, at: a.sent_at, kind: "drain" as const, memoId: null, memo: null, verdict: null, calledAt: null }));
   return [...memos, ...drains].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30);
 }
 

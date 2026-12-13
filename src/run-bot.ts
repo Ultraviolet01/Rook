@@ -101,7 +101,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         log(`anchoring ${mint} failed: ${(e as Error).message}`); // the memo is still sent, just without the proof line
       }
     }
-    if (runId !== null) store.finishRun(runId, new Date().toISOString(), { status: "done", verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: dir, issues: r.issues.length });
+    if (runId !== null) store.finishRun(runId, new Date().toISOString(), { status: "done", verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: dir, issues: r.issues.length, calledAt: card.calledAt });
     return card;
   };
 
@@ -163,14 +163,14 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
           const card = await research(researchPrompt(c, d), c.mint, undefined, false);
           const sent = await bot.broadcast(card);
           log(`${card.symbol}: ${card.verdict ?? "no verdict"} · ${card.approved ? `sent to ${sent} chat(s)` : "held back by gate"}`);
-          return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: card.memoId ? join("memos", card.memoId) : "", issues: 0 };
+          return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: card.memoId ? join("memos", card.memoId) : "", issues: 0, calledAt: card.calledAt };
         },
         // Claude is down: the token cleared triage and every safety check, so the alert goes out now, without a memo.
         alertWithoutMemo: async (c, _d, ledger) => {
           const card = checksCard(c.mint, ledger, c.symbol);
           const sent = await bot.broadcast(card);
           log(`${card.symbol}: ${card.verdict} on the safety checks, AI memo pending · ${card.approved ? `sent to ${sent} chat(s)` : "held back"}`);
-          return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: "", issues: 0 };
+          return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: "", issues: 0, calledAt: card.calledAt };
         },
       });
     });

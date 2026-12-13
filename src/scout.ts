@@ -46,6 +46,8 @@ export interface ResearchOutcome {
   gateReasons: string[];
   memoDir: string;
   issues: number;
+  /** Market cap (or FDV) when the call was made. */
+  calledAt?: { usd: number; kind: "market cap" | "FDV" } | null;
 }
 
 export interface CycleResult {

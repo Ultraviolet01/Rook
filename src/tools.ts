@@ -99,6 +99,9 @@ function slimPools(d: any) {
     volume_usd_24h: p.attributes?.volume_usd?.h24, price_change_pct_24h: p.attributes?.price_change_percentage?.h24,
     transactions_24h: p.attributes?.transactions?.h24, base_token_price_usd: p.attributes?.base_token_price_usd,
     locked_liquidity_pct: p.attributes?.locked_liquidity_percentage ?? null,
+    // CoinGecko gives these for the pool's base token; base_token says which token that is.
+    market_cap_usd: p.attributes?.market_cap_usd ?? null, fdv_usd: p.attributes?.fdv_usd ?? null,
+    base_token: p.relationships?.base_token?.data?.id ?? null,
   }));
 }
 

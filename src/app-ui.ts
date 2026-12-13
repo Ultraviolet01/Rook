@@ -9,6 +9,7 @@ import type { AgentTrail } from "./store.js";
 import { dropReason } from "./store.js";
 import type { MemoSummary } from "./ui.js";
 import { esc, shell } from "./ui.js";
+import { calledLine } from "./verdict.js";
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
@@ -108,6 +109,7 @@ body>.wrap:first-of-type{position:sticky;top:0;z-index:12;background:rgba(10,10,
 .mid{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-top:16px}
 .spark{flex:0 1 180px;min-width:60px;height:40px}
 .why{margin:14px 0 0;font-size:16.5px;color:var(--text)}
+.called{margin:12px 0 0;font:500 14px "JetBrains Mono",monospace;color:var(--muted)}
 .af span{white-space:nowrap}.af{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid rgba(255,255,255,.07);margin-top:14px;padding-top:12px;font:12.5px "JetBrains Mono",monospace;color:var(--muted)}
 .funnel{padding:22px 24px;margin-bottom:18px}.funnel .top{font:500 13px "JetBrains Mono",monospace;letter-spacing:.1em;color:var(--muted);margin-bottom:14px}
 .fb{position:relative;height:24px;margin:8px 0;display:flex;align-items:center;justify-content:flex-end}
@@ -222,6 +224,7 @@ function alertsTab(o: Overview) {
 <div><div class="val">${price(m?.price ?? null)}</div>${ch !== null ? `<div class="gain ${ch >= 0 ? "up" : "dn"}">${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(1)}%</div>` : ""}</div></div>
 <div class="mid">${v ? `<span class="vchip ${tone}"><i>${RANK[v]}</i>${esc(v)}</span>` : "<span></span>"}${spark(m?.spark ?? [], (ch ?? 0) >= 0)}</div>
 ${m?.why ? `<p class="why">${esc(m.why)}</p>` : ""}
+<p class="called">${esc(x.calledAt ? calledLine(x.calledAt) : "Market cap when called: not recorded")}</p>
 <div class="af"><span>${hhmm(x.at)}${m ? ` · ${m.sources} sources` : ""}</span>${x.memoId ? `<a class="lnk" href="/memo/${encodeURIComponent(x.memoId)}">Open memo ›</a>` : ""}</div></article>`;
   });
   const chips = [["all", "All"], ["strong", "Strong"], ["watch", "Watch"], ["wait", "Wait"], ["risk", "High risk"]]
