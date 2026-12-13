@@ -1,6 +1,6 @@
 import { EvidenceLedger } from "./evidence.js";
 import { runTool, type ToolDeps } from "./tools.js";
-import { alertBlockers, runChecks, type Check } from "./verdict.js";
+import { alertBlockers, HOLDERS_UNAVAILABLE, runChecks, type Check } from "./verdict.js";
 
 /**
  * Pre-screen: the conditions Rook's verdict gate uses to refuse a positive verdict (alertBlockers, the same
@@ -28,9 +28,13 @@ export async function prescreen(mint: string, deps: Omit<ToolDeps, "ledger">): P
   const ledger = new EvidenceLedger();
   const d: ToolDeps = { ...deps, ledger };
   const input = { address: mint };
-  await Promise.all([runTool("solana_mint_account", input, d), runTool("onchain_token_pools", input, d), runTool("onchain_top_holders", input, d)]);
-  // Same fallback the agent uses when CoinGecko has no holder list.
-  if (runChecks(ledger).find((c) => c.id === "holders")?.status === "unknown") await runTool("solana_largest_accounts", input, d);
+  await Promise.all([
+    runTool("solana_mint_account", input, d), runTool("onchain_token_pools", input, d),
+    runTool("onchain_top_holders", input, d), runTool("solana_holder_breakdown", input, d),
+  ]);
+  // If neither holder source answered, try the plain largest-accounts list.
+  const h = runChecks(ledger).find((c) => c.id === "holders");
+  if (h?.status === "unknown" && h.detail === HOLDERS_UNAVAILABLE) await runTool("solana_largest_accounts", input, d);
   const blockers = alertBlockers(ledger);
   const confirmed = blockers.some((b) => b.kind === "authority" || b.kind === "extension" || b.kind === "failed");
   return {

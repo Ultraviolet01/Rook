@@ -53,10 +53,17 @@ describe("verdict", () => {
     expect(top10Threshold("150")).toBe(25);
     expect(top10Threshold("30")).toBe(30);
   });
-  it("flags concentrated holders as a warning", () => {
+  it("treats CoinGecko's top 10 above the threshold as unclear, since pools aren't separated there", () => {
     const l = new EvidenceLedger();
     l.add("onchain_top_holders", "u", { holders: [{ percentage: "30" }, { percentage: "8" }] });
-    expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "warn", detail: "high concentration: top 10 wallets hold 38%" });
+    expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "unknown" });
+    expect(runChecks(l).find((c) => c.id === "holders")!.detail).toMatch(/pools weren't told apart from wallets/);
+  });
+  it("prefers the on-chain breakdown, which leaves pools out", () => {
+    const l = new EvidenceLedger();
+    l.add("onchain_top_holders", "u", { holders: [{ percentage: "60" }, { percentage: "8" }] });
+    l.add("solana_holder_breakdown", "rpc", { walletTop10Pct: 12, top10UpperBoundPct: 12, excluded: [{ label: "PumpSwap pool", pctOfSupply: 56 }], unclassifiedPct: 0, accountsListed: 20 });
+    expect(runChecks(l).find((c) => c.id === "holders")).toMatchObject({ status: "pass" });
   });
   it("fails a live transfer-fee authority and blocks positive verdicts (shape from a live Token-2022 mint)", () => {
     const l = ledger(null);
@@ -116,9 +123,9 @@ describe("holder fallback from Solana token accounts", () => {
     const h = acct(12.3);
     expect(h.status).toBe("pass"); expect(h.detail).toMatch(/accounts, not wallets/);
   });
-  it("flags a complete reading above the threshold as high concentration", () => {
+  it("calls a reading above the threshold unclear, since pools aren't separated in it", () => {
     const h = acct(61.24);
-    expect(h.status).toBe("warn"); expect(h.detail).toMatch(/^high concentration/); expect(h.detail).toMatch(/pools or exchanges/);
+    expect(h.status).toBe("unknown"); expect(h.detail).toMatch(/pools weren't told apart from wallets/);
   });
   it("is unknown, never a pass, when the reply is missing, empty or doesn't add up", () => {
     expect(runChecks(new EvidenceLedger()).find((c) => c.id === "holders")!.status).toBe("unknown");
@@ -235,7 +242,8 @@ describe("blocker policy: independent expected outcomes (review round 8)", () =>
     expect(checkVerdict("**Verdict:** Strong early signals.", l).length).toBeGreaterThan(0);
   });
   it("warnings block Strong early signals but not Worth watching", () => {
-    const l = mk({ holders: { holders: [{ percentage: "40" }, { percentage: "30" }] } });
+    const l = mk({ holders: null });
+    l.add("solana_holder_breakdown", "rpc", { walletTop10Pct: 40, top10UpperBoundPct: 40, excluded: [], unclassifiedPct: 0, accountsListed: 20 });
     expect(checkVerdict("**Verdict:** Worth watching.", l)).toEqual([]);
     expect(checkVerdict("**Verdict:** Strong early signals.", l).some((i) => /warnings/.test(i.reason))).toBe(true);
   });
