@@ -253,7 +253,7 @@ function activityTab(o: Overview) {
   });
   return `<h1>Agent activity</h1><p class="sub">What Rook looked at in the last 24 hours</p>
 <div class="card lift funnel"><div class="top"><span>FUNNEL · LAST 24 HOURS</span></div>${bar(seen, "Seen", 0.35)}${bar(researched, "Researched", 0.65)}${bar(alerted, "Approved", 1)}</div>
-${o.scout.lastHour.aiPaused ? `<p class="fnote amb">AI research was paused in the last hour, so memos are on hold. Rook keeps watching, triaging and running the safety checks; tokens that clear them are still alerted as Worth watching, and their AI memo follows once the AI answers again.</p>` : ""}
+${o.scout.lastHour.aiPaused ? `<p class="fnote amb">AI research was paused in the last hour, so memos are on hold. Rook keeps watching, triaging and running the safety checks; tokens that clear them are still alerted as Worth watching, without an AI memo.</p>` : ""}
 <p class="fnote">Approved means the memo passed Rook's checks. It reaches your Telegram only if its verdict is switched on in Settings. Tap any token to see what Rook found.</p>
 <div class="acts">${rows.join("") || `<div class="card empty">Nothing yet. Rook checks for new tokens every few minutes.</div>`}</div>`;
 }
@@ -445,7 +445,7 @@ function trailBox(t: AgentTrail | undefined, sym: string) {
     else if (r.status === "failed") { head = "Research failed"; why = esc(r.error ?? "The research run didn't finish."); }
     else if (r.approved && !r.memoId && r.gateReasons.some((x) => x.startsWith("AI memo pending"))) {
       head = "Approved"; ok = true;
-      why = `It passed triage and every safety check while Rook's AI research was paused, so it was sent as <b>${esc(r.verdict ?? "Worth watching")}</b> without waiting for the AI. The AI memo follows once the AI is back.`;
+      why = `It passed triage and every safety check while Rook's AI research was paused, so it was sent as <b>${esc(r.verdict ?? "Worth watching")}</b> without waiting for the AI. It has no AI memo.`;
     }
     else if (r.approved) { head = "Approved"; ok = true; why = `The memo passed every check${r.verdict ? `. Verdict: <b>${esc(r.verdict)}</b>` : ""}. It's sent to people whose alert settings include that verdict.`; }
     else { head = "Held back"; why = "Rook researched it, but the memo failed Rook's own checks, so it wasn't sent to anyone:"; list = r.gateReasons.map((x) => `<li>${esc(x)}</li>`).join(""); }

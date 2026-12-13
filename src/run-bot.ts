@@ -164,8 +164,7 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
           log(`${card.symbol}: ${card.verdict ?? "no verdict"} · ${card.approved ? `sent to ${sent} chat(s)` : "held back by gate"}`);
           return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: card.memoId ? join("memos", card.memoId) : "", issues: 0 };
         },
-        // Claude is down: the token cleared triage and every safety check, so the alert goes out now and the
-        // memo follows once AI research is back.
+        // Claude is down: the token cleared triage and every safety check, so the alert goes out now, without a memo.
         alertWithoutMemo: async (c, _d, ledger) => {
           const card = checksCard(c.mint, ledger, c.symbol);
           const sent = await bot.broadcast(card);

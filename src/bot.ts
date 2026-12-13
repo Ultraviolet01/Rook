@@ -34,7 +34,7 @@ export interface MemoCard {
   /** Set when the memo hash was anchored on Solana. */
   anchored?: boolean;
   memoUrl?: string;
-  /** Sent while AI research was paused: the verdict comes from Rook's own checks and the AI memo follows later. */
+  /** Sent while AI research was paused: the verdict comes from Rook's own checks and there is no AI memo. */
   memoPending?: boolean;
 }
 
@@ -68,7 +68,7 @@ export function toCard(mint: string, r: MemoResult, memoId?: string): MemoCard {
 
 /** Verdict for a token that passed every safety check while AI research is paused. Only the AI can call a token "Strong early signals". */
 export const NO_MEMO_VERDICT: Verdict = "Worth watching";
-export const NO_MEMO_SUMMARY = "Passed every safety check. The AI memo is pending and follows once Rook's AI research is back.";
+export const NO_MEMO_SUMMARY = "Passed every safety check. Sent while Rook's AI research was paused, so there's no AI memo for this alert.";
 
 /**
  * An alert card built from the pre-screen's evidence alone, for when Claude can't take requests (credit ran out,

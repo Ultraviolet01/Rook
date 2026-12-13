@@ -102,7 +102,7 @@ describe("checksCard: an alert from the safety checks alone", () => {
     const c = checksCard("MINT1111", clean);
     expect(c).toMatchObject({ symbol: "$TEST", verdict: "Worth watching", memoPending: true, supply: 1000 });
     expect(c.approved).toBe(alertBlockers(clean).length === 0);
-    expect(c.summary).toMatch(/AI memo is pending/);
+    expect(c.summary).toMatch(/no AI memo/);
     const risky = checksCard("MINT1111", ledger("Auth1111111111111111111111111111111111111111"));
     expect(risky.approved).toBe(false);
     expect(risky.gateReasons.join(" ")).toMatch(/mint authority/);
