@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { investigate } from "./agent.js";
 import { AiGuard, AiUnavailable } from "./ai-guard.js";
 import { anchorHash, loadKeypair, verifyAnchor } from "./anchor.js";
-import { Bot, COMMANDS, toCard, type MemoCard } from "./bot.js";
+import { Bot, checksCard, COMMANDS, toCard, type MemoCard } from "./bot.js";
 import { CoinGecko } from "./coingecko.js";
 import type { Config } from "./config.js";
 import { fetchCandidates } from "./feeds.js";
@@ -163,6 +163,14 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
           const sent = await bot.broadcast(card);
           log(`${card.symbol}: ${card.verdict ?? "no verdict"} · ${card.approved ? `sent to ${sent} chat(s)` : "held back by gate"}`);
           return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: card.memoId ? join("memos", card.memoId) : "", issues: 0 };
+        },
+        // Claude is down: the token cleared triage and every safety check, so the alert goes out now and the
+        // memo follows once AI research is back.
+        alertWithoutMemo: async (c, _d, ledger) => {
+          const card = checksCard(c.mint, ledger, c.symbol);
+          const sent = await bot.broadcast(card);
+          log(`${card.symbol}: ${card.verdict} on the safety checks, AI memo pending · ${card.approved ? `sent to ${sent} chat(s)` : "held back"}`);
+          return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: "", issues: 0 };
         },
       });
     });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parsePools } from "../src/feeds.js";
-import { runCycle } from "../src/scout.js";
-import { Store } from "../src/store.js";
+import { ALERTED_NO_MEMO, runCycle } from "../src/scout.js";
+import { MEMO_PENDING, Store } from "../src/store.js";
 import { DEFAULT_RULES, evaluate, spikeRatio, triage } from "../src/triage.js";
 import { MINT_A, MINT_B, MINT_C, NOW, newPools, trendingPools } from "./fixtures/pools.js";
 
@@ -172,6 +172,62 @@ describe("runCycle", () => {
     expect(store2.activity(new Date(NOW - 3_600_000).toISOString()).filter((a) => queued.includes(a.mint)).map((a) => a.state))
       .toEqual(queued.map(() => "waiting"));
     store.close(); store2.close();
+  });
+
+  it("still alerts tokens that cleared every safety check while AI is paused, then writes their memos once it's back", async () => {
+    const store = new Store(":memory:");
+    let t = NOW, down = true;
+    const alerted: string[] = [], researched: string[] = [];
+    const deps = {
+      store, now: () => t,
+      fetch: async () => ({ candidates: cands(), errors: [] }),
+      prescreen: async () => ({ ok: true, reasons: [], retryMinutes: 0, ledger: {} as never }),
+      aiPaused: () => (down ? "temporarily unavailable" : null),
+      alertWithoutMemo: async (c: { mint: string }) => { alerted.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: "", issues: 0 }; },
+      research: async (c: { mint: string }) => { researched.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: `memos/${c.mint}`, issues: 0 }; },
+    };
+    const r = await runCycle(deps);
+    const picked = r.decisions.filter((d) => d.selected).map((d) => d.candidate.mint);
+    expect(picked.length).toBeGreaterThan(1);
+    expect(alerted.sort()).toEqual([...picked].sort());
+    expect(researched).toEqual([]); // no AI call while paused
+    for (const m of picked) expect(store.trail(m).decision!.reasons.at(-1)).toBe(ALERTED_NO_MEMO);
+    const runs = store.db.prepare("SELECT status, approved, memo_dir, gate_reasons FROM research_runs").all() as any[];
+    expect(runs.map((x) => [x.status, x.approved, x.memo_dir])).toEqual(picked.map(() => ["done", 1, null]));
+    expect(runs.every((x) => JSON.parse(x.gate_reasons)[0] === MEMO_PENDING)).toBe(true);
+    const act = store.activity(new Date(NOW - 3_600_000).toISOString()).filter((a) => picked.includes(a.mint));
+    expect(act.map((a) => [a.state, a.detail])).toEqual(picked.map(() => ["alerted", "Worth watching · AI memo pending"]));
+
+    // Claude is back: the memos owed are written, once.
+    t += 10 * 60_000; down = false;
+    await runCycle(deps);
+    expect(researched.sort()).toEqual([...picked].sort());
+    t += 10 * 60_000;
+    await runCycle(deps);
+    expect(researched.length).toBe(picked.length);
+    expect(store.activity(new Date(NOW - 3_600_000).toISOString()).filter((a) => a.memoId).length).toBe(picked.length);
+    store.close();
+  });
+
+  it("alerts the rest of the queue with the memo pending when Claude fails mid-cycle", async () => {
+    const { AiUnavailable } = await import("../src/ai-guard.js");
+    const store = new Store(":memory:");
+    let calls = 0;
+    const alerted: string[] = [];
+    const r = await runCycle({
+      store, now: () => NOW,
+      fetch: async () => ({ candidates: cands(), errors: [] }),
+      prescreen: async () => ({ ok: true, reasons: [], retryMinutes: 0, ledger: {} as never }),
+      alertWithoutMemo: async (c) => { alerted.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: "", issues: 0 }; },
+      research: async () => { calls++; throw new AiUnavailable(NOW + 1, "credit"); },
+    });
+    const queued = r.decisions.filter((d) => d.selected).map((d) => d.candidate.mint);
+    expect(calls).toBe(1);
+    expect(alerted.sort()).toEqual([...queued].sort());
+    // One run per token, each a sent alert: no failed or paused rows.
+    expect(store.db.prepare("SELECT status FROM research_runs").all().map((x: any) => x.status)).toEqual(queued.map(() => "done"));
+    for (const m of queued) expect(store.trail(m).decision!.reasons.at(-1)).toBe(ALERTED_NO_MEMO);
+    store.close();
   });
 
   it("retries a pre-screen that couldn't run within minutes, not hours", async () => {

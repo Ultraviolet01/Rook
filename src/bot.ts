@@ -2,10 +2,11 @@ import { friendly } from "./ai-guard.js";
 import { WSOL_MINT } from "./solana.js";
 import { randomBytes } from "node:crypto";
 import type { MemoResult } from "./agent.js";
+import type { EvidenceLedger } from "./evidence.js";
 import { type ChatSettings, type Store } from "./store.js";
 import { renderPortfolio, type WalletAnalytics } from "./wallet.js";
 import { esc, type Keyboard, type TelegramApi, type TgCallback, type TgMessage, type TgUpdate } from "./telegram.js";
-import { runChecks, securityFacts, summarizeChecks, VERDICTS, type Check, type Verdict } from "./verdict.js";
+import { alertBlockers, runChecks, securityFacts, summarizeChecks, VERDICTS, type Check, type Verdict } from "./verdict.js";
 
 export const VERDICT_ICON: Record<Verdict, string> = {
   "Strong early signals": "▲",
@@ -33,6 +34,8 @@ export interface MemoCard {
   /** Set when the memo hash was anchored on Solana. */
   anchored?: boolean;
   memoUrl?: string;
+  /** Sent while AI research was paused: the verdict comes from Rook's own checks and the AI memo follows later. */
+  memoPending?: boolean;
 }
 
 /** The connected wallet's position in a token, read from chain at alert time. */
@@ -63,6 +66,36 @@ export function toCard(mint: string, r: MemoResult, memoId?: string): MemoCard {
   };
 }
 
+/** Verdict for a token that passed every safety check while AI research is paused. Only the AI can call a token "Strong early signals". */
+export const NO_MEMO_VERDICT: Verdict = "Worth watching";
+export const NO_MEMO_SUMMARY = "Passed every safety check. The AI memo is pending and follows once Rook's AI research is back.";
+
+/**
+ * An alert card built from the pre-screen's evidence alone, for when Claude can't take requests (credit ran out,
+ * rate limit). It is approved only when no alert blocker applies, the same rule the gate uses for "Worth watching".
+ */
+export function checksCard(mint: string, ledger: EvidenceLedger, symbol?: string | null): MemoCard {
+  const mintAcc = ledger.all().filter((e) => e.tool === "solana_mint_account").at(-1)?.data as { supply?: number } | undefined;
+  const token = ledger.all().filter((e) => e.tool === "onchain_token").at(-1)?.data as { symbol?: string } | undefined;
+  const sym = (token?.symbol ?? symbol ?? "").replace(/^\$/, "");
+  const times = ledger.all().map((e) => e.fetchedAt).sort();
+  const blockers = alertBlockers(ledger);
+  return {
+    mint,
+    symbol: sym ? `$${sym.toUpperCase()}` : `${mint.slice(0, 4)}…${mint.slice(-4)}`,
+    verdict: NO_MEMO_VERDICT,
+    approved: blockers.length === 0,
+    gateReasons: blockers.map((b) => b.detail),
+    checks: runChecks(ledger),
+    summary: NO_MEMO_SUMMARY,
+    liquidityUsd: securityFacts(ledger).liquidityUsd,
+    asOf: times.at(-1) ?? new Date().toISOString(),
+    sources: ledger.all().map((e) => ({ id: e.id, source: e.source })),
+    supply: typeof mintAcc?.supply === "number" ? mintAcc.supply : null,
+    memoPending: true,
+  };
+}
+
 const hhmm = (iso: string) => `${iso.slice(11, 16)} UTC`;
 const short = (mint: string) => `${mint.slice(0, 4)}…${mint.slice(-4)}`;
 
@@ -86,7 +119,8 @@ export function renderCard(c: MemoCard, o: { watching?: boolean; holding?: Holdi
   if (c.summary) lines.push("", esc(c.summary));
   const flagged = c.checks.filter((k) => k.status !== "pass");
   if (flagged.length) lines.push("", ...flagged.map((k) => `${k.status === "unknown" ? "?" : k.status === "fail" ? "✕" : "!"} ${esc(k.detail)}`));
-  lines.push("", `✓ Every figure matches its source${c.anchored ? " · fingerprint recorded on Solana" : ""}`, `<i>Data as of ${hhmm(c.asOf)} · Data by CoinGecko</i>`);
+  const trust = c.memoPending ? "⏳ Checked by Rook's safety rules · AI memo pending" : `✓ Every figure matches its source${c.anchored ? " · fingerprint recorded on Solana" : ""}`;
+  lines.push("", trust, `<i>Data as of ${hhmm(c.asOf)} · Data by CoinGecko</i>`);
 
   const row1: Keyboard[number] = [];
   if (c.memoUrl) row1.push({ text: "Open memo", url: c.memoUrl });

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { Bot, drainPct, inQuietHours, renderCard, type MemoCard } from "../src/bot.js";
+import { Bot, checksCard, drainPct, inQuietHours, renderCard, type MemoCard } from "../src/bot.js";
+import { EvidenceLedger } from "../src/evidence.js";
+import { alertBlockers } from "../src/verdict.js";
 import { DEFAULT_SETTINGS, Store } from "../src/store.js";
 import type { SendOptions, TelegramApi, TgUpdate } from "../src/telegram.js";
 
@@ -75,9 +77,35 @@ describe("renderCard", () => {
     const texts = keyboard.flat().map((b) => b.text);
     expect(texts).toEqual(expect.arrayContaining(["👁 Watch", "Sources (1)", "DexScreener ↗", "Solscan ↗", "Swap on Jupiter ↗"]));
   });
+  it("marks an alert sent during an AI outage as memo pending, with no memo link", () => {
+    const { html, keyboard } = renderCard(card({ memoPending: true, memoUrl: undefined }));
+    expect(html).toContain("AI memo pending");
+    expect(html).not.toContain("Every figure matches its source");
+    expect(keyboard.flat().some((b) => b.text === "Open memo")).toBe(false);
+  });
   it("never offers a swap on High risk", () => {
     const { keyboard } = renderCard(card({ verdict: "High risk" }));
     expect(keyboard.flat().some((b) => b.text.includes("Swap"))).toBe(false);
+  });
+});
+
+describe("checksCard: an alert from the safety checks alone", () => {
+  const ledger = (mintAuthority: string | null) => {
+    const l = new EvidenceLedger();
+    l.add("onchain_token", "u", { symbol: "test", total_reserve_in_usd: "250000" });
+    l.add("solana_mint_account", "rpc", { mintAuthority, freezeAuthority: null, decimals: 6, supply: 1000 });
+    l.add("onchain_top_holders", "u", { holders: [{ percentage: "9.5" }, { percentage: "6" }] });
+    return l;
+  };
+  it("is Worth watching, approved exactly when no alert blocker applies, and says the memo is pending", () => {
+    const clean = ledger(null);
+    const c = checksCard("MINT1111", clean);
+    expect(c).toMatchObject({ symbol: "$TEST", verdict: "Worth watching", memoPending: true, supply: 1000 });
+    expect(c.approved).toBe(alertBlockers(clean).length === 0);
+    expect(c.summary).toMatch(/AI memo is pending/);
+    const risky = checksCard("MINT1111", ledger("Auth1111111111111111111111111111111111111111"));
+    expect(risky.approved).toBe(false);
+    expect(risky.gateReasons.join(" ")).toMatch(/mint authority/);
   });
 });
 
