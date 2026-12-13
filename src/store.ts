@@ -107,6 +107,12 @@ export interface ActivityRow {
 /** Activity line for a token waiting on AI research. */
 const WAITING = "Cleared triage · AI research paused, retrying";
 
+/**
+ * Stored as the gate reason of an alert sent from the safety checks alone while AI research was paused.
+ * The memo is written later, once Claude answers again.
+ */
+export const MEMO_PENDING = "AI memo pending: alerted on Rook's safety checks while AI research was paused";
+
 /** Web-only accounts get chat ids at or below this; Telegram ids never go this low. */
 export const WEB_ID_BASE = -9_000_000_000_000_000;
 
@@ -483,7 +489,10 @@ export class Store {
       }
       if (r.status === "running") return { mint: r.mint, symbol: r.symbol, at: r.at, state: "researching", detail: "Researching…", verdict: null, memoId: null };
       if (r.status === "failed") return { mint: r.mint, symbol: r.symbol, at: r.at, state: "failed", detail: r.error ? r.error.slice(0, 80) : "Research failed", verdict: null, memoId: null };
-      if (r.approved === 1) return { mint: r.mint, symbol: r.symbol, at: r.at, state: "alerted", detail: r.verdict ?? "Approved", verdict: r.verdict, memoId };
+      if (r.approved === 1) {
+        const pending = !memoId && (r.gate_reasons ?? "").includes(MEMO_PENDING);
+        return { mint: r.mint, symbol: r.symbol, at: r.at, state: "alerted", detail: pending ? `${r.verdict ?? "Approved"} · AI memo pending` : r.verdict ?? "Approved", verdict: r.verdict, memoId };
+      }
       return { mint: r.mint, symbol: r.symbol, at: r.at, state: "held", detail: `Gate: ${first(r.gate_reasons) ?? "not approved"}`, verdict: r.verdict, memoId };
     });
     // Tokens dropped at triage: the latest decision per token, only if it never went on to research.
@@ -531,6 +540,42 @@ export class Store {
       symbol: (this.db.prepare("SELECT symbol FROM tokens WHERE mint = ?").get(mint) as { symbol: string | null } | undefined)?.symbol ?? null,
       run: r ? { at: r.started_at, finishedAt: r.finished_at, memoId: r.memo_dir ? r.memo_dir.split(/[\\/]/).pop()! : null, status: aiPausedRun(r.status, r.error) ? "paused" : r.status, verdict: r.verdict, approved: r.approved === null ? null : r.approved === 1, gateReasons: arr(r.gate_reasons), error: r.error } : null,
     };
+  }
+
+  /**
+   * Alerts sent without a memo while AI research was paused, oldest first, that still need their memo:
+   * nothing but AI-outage probes has run on the token since.
+   */
+  memoBacklog(sinceIso: string, limit: number): { mint: string; trigger: string | null; at: string }[] {
+    if (limit <= 0) return [];
+    return this.db
+      .prepare(
+        `SELECT r.mint, r.trigger, r.started_at AS at FROM research_runs r
+         WHERE r.status = 'done' AND r.approved = 1 AND r.memo_dir IS NULL AND IFNULL(r.gate_reasons, '') LIKE ? AND r.started_at >= ?
+           AND NOT EXISTS (SELECT 1 FROM research_runs x WHERE x.mint = r.mint AND x.id != r.id AND x.started_at >= r.started_at AND ${NOT_AI_PAUSE.replace(/\b(status|error)\b/g, "x.$1")})
+         ORDER BY r.started_at ASC LIMIT ?`,
+      )
+      .all(`%${MEMO_PENDING}%`, sinceIso, limit) as never;
+  }
+
+  /** The token as the scout last saw it, rebuilt from its latest sighting, and why triage last picked it. */
+  lastSeen(mint: string): { candidate: Candidate; reasons: string[] } | null {
+    const t = this.db.prepare("SELECT symbol, name FROM tokens WHERE mint = ?").get(mint) as { symbol: string | null; name: string | null } | undefined;
+    const s = this.db.prepare("SELECT source, pool, metrics FROM sightings WHERE mint = ? ORDER BY seen_at DESC, id DESC LIMIT 1").get(mint) as
+      | { source: string; pool: string; metrics: string } | undefined;
+    if (!t || !s) return null;
+    const d = this.db.prepare("SELECT reasons FROM decisions WHERE mint = ? AND selected = 1 ORDER BY at DESC, id DESC LIMIT 1").get(mint) as { reasons: string } | undefined;
+    let reasons: string[] = [];
+    try {
+      reasons = (JSON.parse(d?.reasons ?? "[]") as unknown[]).map(String).filter((r) => !r.startsWith("AI research paused"));
+    } catch {}
+    const candidate = { ...JSON.parse(s.metrics), mint, symbol: t.symbol ?? "", name: t.name ?? "", source: s.source, pool: s.pool, sourceUrl: "" } as Candidate;
+    return { candidate, reasons };
+  }
+
+  /** Forget a run that never got going (Claude went down before it started). */
+  dropRun(id: number) {
+    this.db.prepare("DELETE FROM research_runs WHERE id = ? AND status = 'running'").run(id);
   }
 
   /** What the scout did since a time: tokens seen, passed triage, researched, approved and held back. */

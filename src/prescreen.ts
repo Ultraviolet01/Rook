@@ -10,6 +10,8 @@ import { alertBlockers, runChecks, type Check } from "./verdict.js";
 export interface Prescreen {
   ok: boolean;
   checks: Check[];
+  /** The evidence the checks read, so an alert can be built from it when AI research is paused. */
+  ledger?: EvidenceLedger;
   /** Why it can't become an alert (empty when ok). */
   reasons: string[];
   /**
@@ -34,6 +36,7 @@ export async function prescreen(mint: string, deps: Omit<ToolDeps, "ledger">): P
   return {
     ok: blockers.length === 0,
     checks: runChecks(ledger),
+    ledger,
     reasons: blockers.map((b) => (b.kind === "unknown" || b.kind === "unverified" ? `couldn't verify: ${b.detail}` : b.detail)),
     // Fail closed either way (no automatic AI run), but don't sit on an unverifiable token for six hours.
     retryMinutes: confirmed ? RETRY_CONFIRMED_MIN : RETRY_UNVERIFIED_MIN,

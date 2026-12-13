@@ -1,13 +1,14 @@
 import { investigate } from "./agent.js";
 import { AiGuard } from "./ai-guard.js";
+import type { EvidenceLedger } from "./evidence.js";
 import { prescreen } from "./prescreen.js";
 import { SolanaRpc } from "./solana.js";
 import { CoinGecko } from "./coingecko.js";
 import type { Config } from "./config.js";
 import { fetchCandidates, type Candidate } from "./feeds.js";
 import { saveMemo } from "./report.js";
-import { Store } from "./store.js";
-import { DEFAULT_RULES, triage, type Decision, type TriageRules } from "./triage.js";
+import { MEMO_PENDING, Store } from "./store.js";
+import { DEFAULT_RULES, triage, type Decision, type Trigger, type TriageRules } from "./triage.js";
 
 export interface CycleDeps {
   store: Store;
@@ -17,9 +18,14 @@ export interface CycleDeps {
    * Safety checks without AI, run before research. When they show the token can't become an alert,
    * Claude isn't called: the token waits for a user to press Research.
    */
-  prescreen?: (c: Candidate) => Promise<{ ok: boolean; reasons: string[]; retryMinutes: number }>;
+  prescreen?: (c: Candidate) => Promise<{ ok: boolean; reasons: string[]; retryMinutes: number; ledger?: EvidenceLedger }>;
   /** Why AI research is paused right now (e.g. no Claude credit), or null. Triage and pre-screen still run. */
   aiPaused?: () => string | null;
+  /**
+   * While AI research is paused, sends the alert from the pre-screen's evidence alone, with the AI memo pending.
+   * Only tokens that cleared triage and every safety check get here; the memo is written once Claude answers.
+   */
+  alertWithoutMemo?: (c: Candidate, d: Decision, ledger: EvidenceLedger) => Promise<ResearchOutcome>;
   rules?: TriageRules;
   now?: () => number;
   log?: (line: string) => void;
@@ -30,6 +36,12 @@ export const ON_DEMAND = "no AI research: it couldn't become an alert, press Res
 
 /** A pre-screen that threw (a data source was down) is retried soon: an outage isn't a safety finding. */
 const PRESCREEN_ERROR_RETRY_MIN = 10;
+
+/** Decision reasons for a token that cleared the safety checks while AI research was paused. */
+export const ALERTED_NO_MEMO = "AI research paused: alerted on the safety checks, AI memo pending";
+export const MEMO_FOLLOW_UP = "writing the AI memo for an alert sent while AI research was paused";
+/** How long an alert sent without a memo still gets its memo once Claude is back. */
+const MEMO_BACKLOG_HOURS = 24;
 
 export interface ResearchOutcome {
   verdict: string | null;
@@ -60,6 +72,29 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
     hoursSinceResearch: (m) => d.store.hoursSinceResearch(m, now()),
     researchedLastHour: d.store.researchedSince(new Date(now() - 3_600_000).toISOString()),
   });
+  // Evidence of tokens that passed the safety checks, so they can still be alerted if Claude is down.
+  const screened = new Map<string, EvidenceLedger>();
+  const researched: CycleResult["researched"] = [];
+  const iso = () => new Date(now()).toISOString();
+  /** Alert from the safety checks alone. Returns false when it can't (no evidence, or sending failed). */
+  const alertNoMemo = async (dec: Decision, runId?: number): Promise<boolean> => {
+    const c = dec.candidate;
+    const ledger = screened.get(c.mint);
+    if (!d.alertWithoutMemo || !ledger) return false;
+    const id = runId ?? d.store.startRun(c.mint, dec.trigger, iso());
+    try {
+      const r = await d.alertWithoutMemo(c, dec, ledger);
+      d.store.finishRun(id, iso(), { status: "done", ...r, gateReasons: [MEMO_PENDING, ...r.gateReasons], memoDir: r.memoDir || undefined });
+      researched.push({ mint: c.mint, verdict: r.verdict, approved: r.approved });
+      log(`  ${c.symbol}: ${r.verdict ?? "no verdict"} on the safety checks, AI memo pending`);
+      return true;
+    } catch (e) {
+      log(`  ${c.symbol}: alert without memo failed: ${(e as Error).message}`);
+      if (runId === undefined) d.store.dropRun(id);
+      return false;
+    }
+  };
+
   if (d.research && d.prescreen) {
     for (const [i, dec] of decisions.entries()) {
       if (!dec.selected) continue;
@@ -74,7 +109,10 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
       }
       try {
         const p = await d.prescreen(dec.candidate);
-        if (p.ok) continue;
+        if (p.ok) {
+          if (p.ledger) screened.set(dec.candidate.mint, p.ledger);
+          continue;
+        }
         decisions[i] = { ...dec, selected: false, reasons: [...p.reasons.map((r) => `safety check: ${r}`), `re-check after ${p.retryMinutes} min`, ON_DEMAND] };
         log(`  ${dec.candidate.symbol}: can't become an alert (${p.reasons.join("; ")}), left for on-demand research`);
       } catch (e) {
@@ -84,36 +122,71 @@ export async function runCycle(d: CycleDeps): Promise<CycleResult> {
   }
   const pause = d.aiPaused?.() ?? null;
   if (pause) {
-    for (const [i, dec] of decisions.entries())
-      if (dec.selected) decisions[i] = { ...dec, selected: false, reasons: [...dec.reasons, `AI research paused: ${pause}`] };
-    log(`scout: AI research paused (${pause}); triage and safety checks still ran`);
+    // Claude can't write memos right now. A token that cleared triage and every safety check is still alerted,
+    // with its memo pending; one that can't be (no evidence kept) waits for AI research.
+    for (const [i, dec] of decisions.entries()) {
+      if (!dec.selected) continue;
+      decisions[i] = (await alertNoMemo(dec))
+        ? { ...dec, reasons: [...dec.reasons, ALERTED_NO_MEMO] }
+        : { ...dec, selected: false, reasons: [...dec.reasons, `AI research paused: ${pause}`] };
+    }
+    log(`scout: AI research paused (${pause}); triage and safety checks still ran, alerts go out with the memo pending`);
   }
   for (const dec of decisions) d.store.recordDecision(dec, at);
   log(`scout: ${candidates.length} token(s) seen, ${decisions.filter((x) => x.selected).length} picked for research`);
 
-  const researched: CycleResult["researched"] = [];
+  if (d.research && !pause) {
+    // Memos owed for alerts sent while Claude was down, within what's left of the hourly research budget.
+    const room = rules.maxResearchPerHour - d.store.researchedSince(new Date(now() - 3_600_000).toISOString()) - decisions.filter((x) => x.selected).length;
+    for (const b of d.store.memoBacklog(new Date(now() - MEMO_BACKLOG_HOURS * 3_600_000).toISOString(), room)) {
+      const seen = d.store.lastSeen(b.mint);
+      if (!seen) continue;
+      const dec: Decision = { candidate: seen.candidate, trigger: b.trigger as Trigger | null, passed: true, score: 0, reasons: seen.reasons.length ? seen.reasons : [MEMO_FOLLOW_UP], selected: true };
+      const runId = d.store.startRun(b.mint, b.trigger, iso());
+      try {
+        log(`writing the AI memo for ${seen.candidate.symbol} (${b.mint}), alerted while AI research was paused`);
+        const r = await d.research(seen.candidate, dec);
+        d.store.finishRun(runId, iso(), { status: "done", ...r, memoDir: r.memoDir || undefined });
+        researched.push({ mint: b.mint, verdict: r.verdict, approved: r.approved, memoDir: r.memoDir });
+      } catch (e) {
+        if ((e as Error).name === "AiUnavailable") {
+          // Still down: this memo stays owed, and the run never happened.
+          d.store.dropRun(runId);
+          break;
+        }
+        d.store.finishRun(runId, iso(), { status: "failed", error: (e as Error).message });
+        researched.push({ mint: b.mint, verdict: null, approved: false, error: (e as Error).message });
+      }
+    }
+  }
   if (d.research) {
-    const queue = decisions.filter((x) => x.selected);
+    // While paused, the picked tokens were already alerted above (or left waiting): no AI run this cycle.
+    const queue = pause ? [] : decisions.filter((x) => x.selected);
     for (const [qi, dec] of queue.entries()) {
       const c = dec.candidate;
       const runId = d.store.startRun(c.mint, dec.trigger, new Date(now()).toISOString());
       try {
         log(`researching ${c.symbol} (${c.mint}) · ${dec.trigger}`);
         const r = await d.research(c, dec);
-        d.store.finishRun(runId, new Date(now()).toISOString(), { status: "done", ...r });
+        d.store.finishRun(runId, new Date(now()).toISOString(), { status: "done", ...r, memoDir: r.memoDir || undefined });
         researched.push({ mint: c.mint, verdict: r.verdict, approved: r.approved, memoDir: r.memoDir });
         log(`  → ${r.verdict ?? "no verdict"} · ${r.approved ? "gate approved" : `gate rejected: ${r.gateReasons.join("; ")}`} · ${r.memoDir}`);
       } catch (e) {
         const msg = (e as Error).message;
         if ((e as Error).name === "AiUnavailable") {
           // Claude stopped answering mid-cycle (credit, key, rate limit). That's not a finding about the token:
-          // the run is stored as paused, not failed, and this token and the rest of the queue keep their triage
-          // result, marked as waiting for AI research. They're picked again once Claude answers.
+          // this token and the rest of the queue cleared triage and the safety checks, so they're alerted with
+          // the memo pending. One that can't be alerted is stored as paused, not failed, and waits for AI research.
           const pausedAt = new Date(now()).toISOString();
-          d.store.finishRun(runId, pausedAt, { status: "paused", error: msg });
-          for (const q of queue.slice(qi))
-            d.store.recordDecision({ ...q, selected: false, reasons: [...q.reasons, "AI research paused: temporarily unavailable"] }, pausedAt);
-          log(`  ${msg} ${queue.length - qi} token(s) wait for AI research; triage and safety checks keep running.`);
+          for (const [k, q] of queue.slice(qi).entries()) {
+            const sent = await alertNoMemo(q, k === 0 ? runId : undefined);
+            if (k === 0 && !sent) d.store.finishRun(runId, pausedAt, { status: "paused", error: msg });
+            d.store.recordDecision(
+              sent ? { ...q, reasons: [...q.reasons, ALERTED_NO_MEMO] } : { ...q, selected: false, reasons: [...q.reasons, "AI research paused: temporarily unavailable"] },
+              pausedAt,
+            );
+          }
+          log(`  ${msg} ${queue.length - qi} token(s) cleared the safety checks; alerts go out with the AI memo pending.`);
           break;
         }
         d.store.finishRun(runId, new Date(now()).toISOString(), { status: "failed", error: msg });
