@@ -233,8 +233,9 @@ ${m?.why ? `<p class="why">${esc(m.why)}</p>` : ""}
 
 const STATE: Record<string, [string, string]> = {
   alerted: ["Approved", "up"], held: ["Held back", "amb"], researching: ["Researching", "vio"], failed: ["Failed", "dn"], dropped: ["Dropped", "m"],
-  // AI research paused (no Claude credit, rate limit): the token's own result stands; only the memo waits.
-  waiting: ["Passed", "blu"], paused: ["Not researched", "m"],
+  // AI research paused (no Claude credit, rate limit): the token cleared triage but hasn't been researched or
+  // gated, so it isn't "passed"; only Approved means it cleared watch, triage, research and the gate.
+  waiting: ["Awaiting AI", "vio"], paused: ["Not researched", "m"],
 };
 const VCOL: Record<string, string> = { "Strong early signals": "up", "Worth watching": "blu", "Interesting but wait": "amb", "High risk": "dn" };
 
@@ -252,7 +253,7 @@ function activityTab(o: Overview) {
   });
   return `<h1>Agent activity</h1><p class="sub">What Rook looked at in the last 24 hours</p>
 <div class="card lift funnel"><div class="top"><span>FUNNEL · LAST 24 HOURS</span></div>${bar(seen, "Seen", 0.35)}${bar(researched, "Researched", 0.65)}${bar(alerted, "Approved", 1)}</div>
-${o.scout.lastHour.aiPaused ? `<p class="fnote amb">AI research was paused in the last hour, so memos are on hold. Rook keeps watching, triaging and running the safety checks; tokens that pass show as Passed and get a memo once the AI answers again.</p>` : ""}
+${o.scout.lastHour.aiPaused ? `<p class="fnote amb">AI research was paused in the last hour, so memos are on hold. Rook keeps watching, triaging and running the safety checks; tokens that clear triage show as Awaiting AI and get researched once the AI answers again.</p>` : ""}
 <p class="fnote">Approved means the memo passed Rook's checks. It reaches your Telegram only if its verdict is switched on in Settings. Tap any token to see what Rook found.</p>
 <div class="acts">${rows.join("") || `<div class="card empty">Nothing yet. Rook checks for new tokens every few minutes.</div>`}</div>`;
 }

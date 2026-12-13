@@ -105,7 +105,7 @@ export interface ActivityRow {
 }
 
 /** Activity line for a token waiting on AI research. */
-const WAITING = "Passed checks · AI research paused, retrying";
+const WAITING = "Cleared triage · AI research paused, retrying";
 
 /** Web-only accounts get chat ids at or below this; Telegram ids never go this low. */
 export const WEB_ID_BASE = -9_000_000_000_000_000;
