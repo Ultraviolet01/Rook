@@ -174,7 +174,7 @@ describe("runCycle", () => {
     store.close(); store2.close();
   });
 
-  it("still alerts tokens that cleared every safety check while AI is paused, then writes their memos once it's back", async () => {
+  it("still alerts tokens that cleared every safety check while AI is paused, and doesn't go back for their memos", async () => {
     const store = new Store(":memory:");
     let t = NOW, down = true;
     const alerted: string[] = [], researched: string[] = [];
@@ -198,14 +198,12 @@ describe("runCycle", () => {
     const act = store.activity(new Date(NOW - 3_600_000).toISOString()).filter((a) => picked.includes(a.mint));
     expect(act.map((a) => [a.state, a.detail])).toEqual(picked.map(() => ["alerted", "Worth watching · AI memo pending"]));
 
-    // Claude is back: the memos owed are written, once.
+    // Claude is back: those alerts stay as sent, with no memo run for them.
     t += 10 * 60_000; down = false;
     await runCycle(deps);
-    expect(researched.sort()).toEqual([...picked].sort());
-    t += 10 * 60_000;
-    await runCycle(deps);
-    expect(researched.length).toBe(picked.length);
-    expect(store.activity(new Date(NOW - 3_600_000).toISOString()).filter((a) => a.memoId).length).toBe(picked.length);
+    expect(researched.filter((m) => picked.includes(m))).toEqual([]);
+    expect(store.activity(new Date(NOW - 3_600_000).toISOString()).filter((a) => picked.includes(a.mint)).map((a) => a.detail))
+      .toEqual(picked.map(() => "Worth watching · AI memo pending"));
     store.close();
   });
 
