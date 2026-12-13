@@ -1,4 +1,5 @@
 import { getJson, type FetchLike } from "./http.js";
+import { breakdown, type HolderBreakdown, type OwnerAccountInfo, type TokenAccountInfo } from "./holders.js";
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
@@ -171,6 +172,47 @@ export class SolanaRpc {
       top10PctOfSupply: supply > 0 ? round((top10 / supply) * 100, 4) : null,
       accounts: rows,
     };
+  }
+
+  /** getMultipleAccounts in chunks of 100, in the order asked. */
+  async multipleAccounts(addresses: string[], config: Record<string, unknown>): Promise<(null | { owner: string; data: unknown })[]> {
+    const out: (null | { owner: string; data: unknown })[] = [];
+    for (let i = 0; i < addresses.length; i += 100) {
+      const r = (await this.call("getMultipleAccounts", [addresses.slice(i, i + 100), config])) as { value: (null | { owner: string; data: unknown })[] };
+      out.push(...r.value);
+    }
+    return out;
+  }
+
+  /**
+   * The largest token accounts resolved to their owners and classified (wallet, bonding curve, pool, unclassified).
+   * If the owners can't be read, the accounts stay unclassified rather than being counted as wallets.
+   */
+  async holderBreakdown(mint: string): Promise<HolderBreakdown> {
+    const m = await this.mint(mint);
+    const r = (await this.call("getTokenLargestAccounts", [mint])) as { value: { address: string; uiAmount: number | null }[] };
+    const rows = r.value.map((a) => ({ account: a.address, amount: a.uiAmount ?? 0 }));
+    let tokens: (TokenAccountInfo | null)[] = rows.map(() => null);
+    try {
+      const raw = await this.multipleAccounts(rows.map((x) => x.account), { encoding: "jsonParsed" });
+      tokens = raw.map((a) => {
+        const p = (a?.data as { parsed?: { type?: string; info?: { owner?: string; mint?: string; tokenAmount?: { uiAmount: number | null } } } } | undefined)?.parsed;
+        if (!a || p?.type !== "account" || !p.info?.owner || !p.info.mint) return null;
+        return { owner: p.info.owner, mint: p.info.mint, amount: p.info.tokenAmount?.uiAmount ?? 0 };
+      });
+    } catch { /* owners stay unknown */ }
+    const owners = new Map<string, OwnerAccountInfo | null>();
+    const ownerKeys = [...new Set(tokens.filter((t): t is TokenAccountInfo => t !== null).map((t) => t.owner))];
+    if (ownerKeys.length) {
+      try {
+        const raw = await this.multipleAccounts(ownerKeys, { encoding: "base64", dataSlice: { offset: 0, length: 203 } });
+        raw.forEach((a, i) => {
+          const b64 = Array.isArray(a?.data) ? String(a.data[0]) : "";
+          owners.set(ownerKeys[i], a ? { program: a.owner, data: new Uint8Array(Buffer.from(b64, "base64")) } : null);
+        });
+      } catch { /* owner accounts unread: those accounts stay unclassified */ }
+    }
+    return breakdown(mint, m.supply, rows, tokens, owners);
   }
 }
 

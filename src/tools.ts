@@ -316,6 +316,16 @@ export const TOOLS = [
     },
   }),
   def({
+    name: "solana_holder_breakdown",
+    description: "Holder concentration with pools taken out: Solana's 20 largest token accounts resolved to their owners and sorted into wallets, Pump.fun bonding curves, PumpSwap and other DEX pools, and unclassified accounts. Gives the top 10 wallets' share of supply, the supply held by pools and curves (a token balance, not locked or withdrawable liquidity) and the supply that couldn't be classified.",
+    schema: z.object({ address: solAddress }),
+    jsonSchema: addressInput,
+    run: async ({ address }, d) => {
+      const b = await d.rpc.holderBreakdown(address);
+      return { source: `${d.rpc.url} getTokenLargestAccounts(${address}) + getMultipleAccounts (owners)`, data: b };
+    },
+  }),
+  def({
     name: "deployer_profile",
     description: "Who launched the token: the developer wallet CoinGecko records, its share of supply, launchpad graduation, honeypot flag, and from Solana RPC the wallet's SOL balance, how many transactions it has and when its oldest one in the last 1000 was. A brand-new or very busy launcher wallet is a risk sign.",
     schema: z.object({ address: solAddress }),

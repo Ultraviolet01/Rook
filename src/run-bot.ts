@@ -23,6 +23,7 @@ const STEP: Record<string, string> = {
   onchain_token_pools: "Pools",
   solana_mint_account: "Mint and freeze authority (on-chain)",
   solana_largest_accounts: "Largest accounts (on-chain)",
+  solana_holder_breakdown: "Holder breakdown (on-chain)",
   onchain_top_holders: "Holder concentration",
   onchain_token_info: "Token info",
   onchain_pool_ohlcv: "Price history",

@@ -117,14 +117,15 @@ export function renderCard(c: MemoCard, o: { watching?: boolean; holding?: Holdi
     lines.push(`👛 <b>You hold ${o.holding.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}${pct}</b>`);
   }
   if (c.summary) lines.push("", esc(c.summary));
-  const flagged = c.checks.filter((k) => k.status !== "pass");
+  // Holder concentration is always shown, so the supply left out as pools or curves, and the unclassified supply, are visible.
+  const flagged = c.checks.filter((k) => k.status !== "pass" || (k.id === "holders" && k.detail.includes("excluded as pools")));
   if (flagged.length) {
     lines.push("");
     for (const k of flagged) {
       // Unknown holder concentration is allowed for "Worth watching", so the card says plainly what isn't known.
       if (k.id === "holders" && k.status === "unknown") {
         lines.push("? Holder concentration: Unknown", `Reason: ${esc(k.detail.charAt(0).toUpperCase() + k.detail.slice(1))}`, "Confidence: Limited", "Strong signal verification: Not established");
-      } else lines.push(`${k.status === "unknown" ? "?" : k.status === "fail" ? "✕" : "!"} ${esc(k.detail)}`);
+      } else lines.push(`${k.status === "pass" ? "✓" : k.status === "unknown" ? "?" : k.status === "fail" ? "✕" : "!"} ${esc(k.detail)}`);
     }
   }
   const trust = c.memoPending ? "⏳ Checked by Rook's safety rules · AI memo pending" : `✓ Every figure matches its source${c.anchored ? " · fingerprint recorded on Solana" : ""}`;
