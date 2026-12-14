@@ -102,7 +102,7 @@ body>.wrap:first-of-type{position:sticky;top:0;z-index:12;background:rgba(10,10,
 .chips{display:flex;gap:8px;overflow-x:auto;margin:0 -24px 18px;padding:0 24px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
 .fchip{flex:none;padding:10px 20px;border-radius:22px;border:1px solid rgba(255,255,255,.12);background:#0c0c0f;color:#d4d4d8;font:500 16px Inter,sans-serif;cursor:pointer}
 .fchip.on{background:#26262b;border-color:rgba(255,255,255,.22);color:var(--text)}
-.alert{padding:20px 22px;margin-bottom:14px}.alert[hidden]{display:none}
+.alert{padding:20px 22px;margin-bottom:14px}.alert[hidden]{display:none}.alert[data-href]{cursor:pointer}
 .ah>div{min-width:0}.ah{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:14px;align-items:center}.ah .ic{grid-row:auto}
 .alert .sym{font:600 19px Inter,sans-serif}.alert .amt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:13.5px "JetBrains Mono",monospace;color:var(--muted);margin-top:2px}
 .alert .val{font:500 18px "JetBrains Mono",monospace;text-align:right}.alert .gain{font:500 14px "JetBrains Mono",monospace;text-align:right;margin-top:2px}
@@ -218,18 +218,24 @@ function alertsTab(o: Overview) {
     const v = [x.verdict, m?.verdict].find((s): s is string => !!s && s in SHORT) ?? null;
     const tone = v ? TONE[v] : "t-grey";
     const ch = m?.change24h ?? null;
-    const meta = [age(m?.poolCreatedAt ?? null), m?.dex ? (DEX[m.dex] ?? m.dex) : null].filter(Boolean).join(" · ");
-    return `<article class="card alert tint ${tone}" data-v="${v ? SHORT[v] : ""}" data-at="${esc(x.at)}">
+    // Sent on Rook's safety checks while AI research was paused: no memo yet, so say so instead of leaving the card empty.
+    const pending = !m && !x.memoId;
+    const meta = pending ? "Sent on safety checks · AI memo pending" : [age(m?.poolCreatedAt ?? null), m?.dex ? (DEX[m.dex] ?? m.dex) : null].filter(Boolean).join(" · ");
+    const why = m?.why ?? (pending ? "Passed triage and every safety check (authorities, liquidity, holders). Tap for live price, chart and the checks." : null);
+    const href = `/token/${encodeURIComponent(x.mint)}?from=alerts`;
+    return `<article class="card alert tint ${tone}" data-v="${v ? SHORT[v] : ""}" data-at="${esc(x.at)}" data-href="${esc(href)}" role="link" tabindex="0" aria-label="${esc(sym)}: open">
 <div class="ah">${ic}<div><div class="sym">${esc(sym)}</div><div class="amt">${esc(meta)}</div></div>
-<div><div class="val">${price(m?.price ?? null)}</div>${ch !== null ? `<div class="gain ${ch >= 0 ? "up" : "dn"}">${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(1)}%</div>` : ""}</div></div>
+<div>${m ? `<div class="val">${price(m.price ?? null)}</div>` : ""}${ch !== null ? `<div class="gain ${ch >= 0 ? "up" : "dn"}">${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(1)}%</div>` : ""}</div></div>
 <div class="mid">${v ? `<span class="vchip ${tone}"><i>${RANK[v]}</i>${esc(v)}</span>` : "<span></span>"}${spark(m?.spark ?? [], (ch ?? 0) >= 0)}</div>
-${m?.why ? `<p class="why">${esc(m.why)}</p>` : ""}
+${why ? `<p class="why">${esc(why)}</p>` : ""}
 <p class="called">${esc(x.calledAt ? calledLine(x.calledAt) : "Market cap when called: not recorded")}</p>
-<div class="af"><span>${hhmm(x.at)}${m ? ` · ${m.sources} sources` : ""}</span>${x.memoId ? `<a class="lnk" href="/memo/${encodeURIComponent(x.memoId)}">Open memo ›</a>` : ""}</div></article>`;
+<div class="af"><span>${hhmm(x.at)}${m ? ` · ${m.sources} sources` : ""}</span>${x.memoId ? `<a class="lnk" href="/memo/${encodeURIComponent(x.memoId)}">Open memo ›</a>` : `<a class="lnk" href="${esc(href)}">Token details ›</a>`}</div></article>`;
   });
+  // Each chip shows how many alerts it holds, so an empty verdict reads as "none yet", not as broken.
+  const count = (k: string) => (k === "all" ? o.feed.length : (k === "risk" ? o.feed.filter((x) => x.kind === "drain").length : 0) + o.feed.filter((x) => x.kind === "memo" && [x.verdict, x.memo?.verdict].find((s) => !!s && s in SHORT) && SHORT[[x.verdict, x.memo?.verdict].find((s): s is string => !!s && s in SHORT)!] === k).length);
   const chips = [["all", "All"], ["strong", "Strong"], ["watch", "Watch"], ["wait", "Wait"], ["risk", "High risk"]]
-    .map(([k, l], i) => `<button type="button" class="fchip${i ? "" : " on"}" data-filter="${k}" aria-pressed="${i ? "false" : "true"}">${l}</button>`).join("");
-  return `<h1>Alerts</h1><p class="sub"><span id="newcount">${o.feed.length} in the last 7 days</span> · only gated memos</p>
+    .map(([k, l], i) => `<button type="button" class="fchip${i ? "" : " on"}" data-filter="${k}" aria-pressed="${i ? "false" : "true"}">${l} ${count(k)}</button>`).join("");
+  return `<h1>Alerts</h1><p class="sub"><span id="newcount">${o.feed.length} in the last 7 days</span> · only tokens that passed Rook's checks</p>
 <div class="chips" role="group" aria-label="Filter by verdict">${chips}</div>
 <div class="alerts">${cards.join("") || `<div class="card empty">No alerts yet. Rook only alerts after a memo passes its checks, for the verdicts you choose in Settings.</div>`}
 <div class="card empty" id="nofilter" hidden>No alerts with this verdict.</div></div>`;
@@ -383,6 +389,8 @@ const sf=$('settingsForm');if(sf)sf.addEventListener('submit',async(e)=>{e.preve
   try{await post('/api/settings',{verdicts,scan:f.has('scan'),watchHoldings:f.has('watchHoldings'),highRiskOnHeld:f.has('highRiskOnHeld')});btn.textContent='Saved ✓';btn.classList.add('ok');setTimeout(()=>{location.hash='settings';location.reload();},600);}
   catch(err){btn.disabled=false;btn.textContent='Save changes';$('serr').hidden=false;$('serr').textContent=err.message;}});
 for(const t of document.querySelectorAll('time[data-t]')){const d=new Date(t.dataset.t);if(!isNaN(d))t.textContent=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false});}
+document.addEventListener('click',(e)=>{if(!e.target.closest)return;if(e.target.closest('a,button'))return;const a=e.target.closest('.alert[data-href]');if(a)location.href=a.dataset.href;});
+document.addEventListener('keydown',(e)=>{if(e.key!=='Enter'||!e.target.matches||!e.target.matches('.alert[data-href]'))return;location.href=e.target.dataset.href;});
 document.addEventListener('click',(e)=>{const c=e.target.closest&&e.target.closest('.fchip');if(!c)return;const k=c.dataset.filter;let shown=0;
   for(const b of document.querySelectorAll('.fchip')){b.classList.toggle('on',b===c);b.setAttribute('aria-pressed',String(b===c));}
   for(const a of document.querySelectorAll('.alert')){const on=k==='all'||a.dataset.v===k;a.hidden=!on;if(on)shown++;}
@@ -488,7 +496,7 @@ export interface TokenView {
   canResearch: boolean;
   address: string | null;
   trail?: AgentTrail;
-  from?: "activity" | "portfolio";
+  from?: "activity" | "portfolio" | "alerts";
 }
 
 const TOKEN_CSS = `
@@ -537,7 +545,7 @@ export function tokenPage(v: TokenView) {
   const initials = `<div class="ic t-violet">${esc(sym.replace(/^\$/, "").slice(0, 2).toUpperCase())}</div>`;
   // The logo sits over the initials; if it can't load, it removes itself and the initials show.
   const icon = `<span class="tlogo">${initials}${m?.image ? `<img src="${esc(m.image)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>`;
-  const hero = v.from === "activity" ? `<a class="back" href="/overview#activity">‹ Agent activity</a>` : `<a class="back" href="/overview#portfolio">‹ Portfolio</a>`;
+  const hero = v.from === "activity" ? `<a class="back" href="/overview#activity">‹ Agent activity</a>` : v.from === "alerts" ? `<a class="back" href="/overview#alerts">‹ Alerts</a>` : `<a class="back" href="/overview#portfolio">‹ Portfolio</a>`;
   const hero2 = `
 <div class="th">${icon}<div><h1>${esc(name)}</h1><div class="s">${esc(sym)} · ${esc(v.mint.slice(0, 4))}…${esc(v.mint.slice(-4))}</div></div></div>
 <div class="tprice">${price(m?.price ?? h?.priceUsd ?? null)}</div>
@@ -584,7 +592,7 @@ ${researchBtn("Research this token", "primary") || `<p class="m" style="margin-t
     : "";
 
   const body = `<div class="wrap tp">${hero}${hero2}<div class="tgrid"><div>${trailBox(v.trail, sym)}${pos}${rook}</div><div>${about}</div></div>
-<p class="src">Prices and charts by CoinGecko · balances from Solana</p></div>${tabBar(v.from === "activity" ? "activity" : "portfolio")}`;
+<p class="src">Prices and charts by CoinGecko · balances from Solana</p></div>${tabBar(v.from === "activity" ? "activity" : v.from === "alerts" ? "alerts" : "portfolio")}`;
   return shell(sym, body, {
     css: CSS + TOKEN_CSS,
     script: JS,

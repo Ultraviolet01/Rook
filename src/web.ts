@@ -283,7 +283,7 @@ export function createWeb(d: WebDeps): Server {
         canResearch: Boolean(d.research),
         address,
         trail: d.store.trail(mint),
-        from: url.searchParams.get("from") === "activity" ? "activity" : "portfolio",
+        from: (["activity", "alerts"] as const).find((f) => f === url.searchParams.get("from")) ?? "portfolio",
       }));
     }
 

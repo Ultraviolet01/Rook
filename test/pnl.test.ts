@@ -80,6 +80,14 @@ describe("portfolio screen", () => {
     // The figure saved with the alert; older alerts say it wasn't recorded rather than showing today's number.
     expect(card("PEND")).toContain("FDV when called: $1.24M");
     expect(card("OLDR")).toContain("Market cap when called: not recorded");
+    // A memo-less alert says why it's sparse and links to the token page; chips count their alerts.
+    expect(card("PEND")).toContain("AI memo pending");
+    expect(card("PEND")).toContain('data-href="/token/P?from=alerts"');
+    expect(card("PEND")).toContain("Token details");
+    const html = appPage("ready", o);
+    expect(html).toContain(">Watch 1<");
+    expect(html).toContain(">Strong 0<");
+    expect(html).toContain(">All 2<");
   });
 });
 
