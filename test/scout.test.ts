@@ -183,7 +183,7 @@ describe("runCycle", () => {
       fetch: async () => ({ candidates: cands(), errors: [] }),
       prescreen: async () => ({ ok: true, reasons: [], retryMinutes: 0, ledger: {} as never }),
       aiPaused: () => (down ? "temporarily unavailable" : null),
-      alertWithoutMemo: async (c: { mint: string }) => { alerted.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: "", issues: 0 }; },
+      alertWithoutMemo: async (c: { mint: string }) => { alerted.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: "", issues: 0, calledAt: { usd: 80_878, kind: "FDV" as const } }; },
       research: async (c: { mint: string }) => { researched.push(c.mint); return { verdict: "Worth watching", approved: true, gateReasons: [], memoDir: `memos/${c.mint}`, issues: 0 }; },
     };
     const r = await runCycle(deps);
@@ -195,6 +195,8 @@ describe("runCycle", () => {
     const runs = store.db.prepare("SELECT status, approved, memo_dir, gate_reasons FROM research_runs").all() as any[];
     expect(runs.map((x) => [x.status, x.approved, x.memo_dir])).toEqual(picked.map(() => ["done", 1, null]));
     expect(runs.every((x) => JSON.parse(x.gate_reasons)[0] === MEMO_PENDING)).toBe(true);
+    // The valuation at the call is saved, so the alerts page and later cards can show it.
+    expect(store.db.prepare("SELECT called_usd, called_kind FROM research_runs").all().map((x: any) => [x.called_usd, x.called_kind])).toEqual(picked.map(() => [80_878, "FDV"]));
     const act = store.activity(new Date(NOW - 3_600_000).toISOString()).filter((a) => picked.includes(a.mint));
     expect(act.map((a) => [a.state, a.detail])).toEqual(picked.map(() => ["alerted", "Worth watching · AI memo pending"]));
 
