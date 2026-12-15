@@ -187,12 +187,14 @@ Each cycle:
 
 ### When Claude is unavailable
 
-If the Claude API can't serve requests (out of credit, rejected key, rate limit, overload), Rook pauses AI research instead of failing on every token: 30 minutes for credit or key problems, 2 minutes for rate limits and overload. Then it tries again on its own (`src/ai-guard.ts`).
+If the Claude API can't serve requests (out of credit, rejected key, rate limit, overload), Rook first hands the memo to a backup model: Google's Gemini (`src/gemini.ts`), used only when `GEMINI_API_KEY` is set. It tries `gemini-flash-latest`, falls back to `gemma-4-26b-a4b-it` on a 503 or rate limit, and retries briefly before giving up (override the list with `GEMINI_MODELS`). A Gemini memo goes through the same evidence ids, figure checks, repair pass and gate as a Claude memo, and is fingerprinted on Solana the same way.
+
+If Gemini can't serve it either, Rook carries on as usual without AI: it pauses AI research instead of failing on every token, for 30 minutes for credit or key problems and 2 minutes for rate limits and overload. Then it tries again on its own (`src/ai-guard.ts`).
 
 - **Everything else keeps running:** scouting, triage, safety checks, drain alerts, wallet analytics, the web app and the bot.
-- **Alerts still go out.** A token that clears triage and every safety check is alerted as "Worth watching" to the chats that get that verdict, without a memo. The Telegram card says "AI memo pending", and the Alerts tab shows the verdict with no memo. Only "Strong early signals" needs the AI's judgement.
-- **No memo is written later.** Those alerts stay as sent. When Claude answers again, Rook carries on with new tokens; press Research on a token to get its memo.
-- **An outage isn't a failure.** On the Activity tab each token keeps its real result (Dropped, Too new). A token that couldn't be alerted (its safety-check evidence wasn't kept) shows as "Awaiting AI" and is researched once Claude is back.
+- **Alerts still go out.** A token that clears triage and every safety check is alerted as "Worth watching" to the chats that get that verdict, without a memo. The Telegram card says "AI memo pending", and the Alerts tab shows the verdict with no memo. The safety-check result itself (token, time, every check, market cap/FDV at the call, sources) is saved as a receipt and its SHA-256 written to Solana devnet, so the card says "checks recorded on Solana" and has a Proof on Solana button. Only "Strong early signals" needs the AI's judgement.
+- **No memo is written later.** Those alerts stay as sent. When Claude (or the Gemini backup) answers again, Rook carries on with new tokens; press Research on a token to get its memo.
+- **An outage isn't a failure.** On the Activity tab each token keeps its real result (Dropped, Too new). A token that couldn't be alerted (its safety-check evidence wasn't kept) shows as "Awaiting AI" and is researched once AI is back.
 - **The cause stays private.** Anyone who asks for a memo is told AI research is temporarily unavailable; the cause goes only to the server log.
 
 Errors the code doesn't handle are treated as bugs: Rook logs them, closes the database and exits, and the platform restarts it from its saved state (tested by killing the live process: `docs/recovery-test.md`).

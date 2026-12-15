@@ -10,6 +10,8 @@ import type { MemoResult, RunOptions } from "./agent.js";
 /** Backup writer used when Claude can't serve requests. First model, then the next on 5xx/429. */
 export const GEMINI_MODELS = (process.env.GEMINI_MODELS ?? "gemini-flash-latest,gemma-4-26b-a4b-it").split(",").map((s) => s.trim()).filter(Boolean);
 
+export const RETRY_WAITS_MS = process.env.VITEST ? [] : [3_000, 10_000];
+
 export class GeminiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
@@ -46,9 +48,13 @@ export async function investigateGemini(target: string, system: string, cfg: Con
 
   const generate = async () => {
     let last: unknown;
-    for (const m of GEMINI_MODELS) {
-      try { const r = await call(m, { contents, tools }); model = m; return r; }
-      catch (e) { last = e; if (!retryable(e)) throw e; }
+    // Demand spikes are usually brief: go through the models, then try again after a pause.
+    for (const wait of [0, ...RETRY_WAITS_MS]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      for (const m of GEMINI_MODELS) {
+        try { const r = await call(m, { contents, tools }); model = m; return r; }
+        catch (e) { last = e; if (!retryable(e)) throw e; }
+      }
     }
     throw last;
   };
