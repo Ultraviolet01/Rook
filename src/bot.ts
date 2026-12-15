@@ -34,6 +34,8 @@ export interface MemoCard {
   /** Set when the memo hash was anchored on Solana. */
   anchored?: boolean;
   memoUrl?: string;
+  /** Explorer link to the transaction holding this card's fingerprint. */
+  proofUrl?: string;
   /** Sent while AI research was paused: the verdict comes from Rook's own checks and there is no AI memo. */
   memoPending?: boolean;
   /** Market cap (or FDV when no market cap is available) when Rook made this call. */
@@ -133,13 +135,14 @@ export function renderCard(c: MemoCard, o: { watching?: boolean; holding?: Holdi
       } else lines.push(`${k.status === "pass" ? "✓" : k.status === "unknown" ? "?" : k.status === "fail" ? "✕" : "!"} ${esc(k.detail)}`);
     }
   }
-  const trust = c.memoPending ? "⏳ Checked by Rook's safety rules · AI memo pending" : `✓ Every figure matches its source${c.anchored ? " · fingerprint recorded on Solana" : ""}`;
+  const trust = c.memoPending ? `⏳ Checked by Rook's safety rules${c.anchored ? " · checks recorded on Solana" : ""} · AI memo pending` : `✓ Every figure matches its source${c.anchored ? " · fingerprint recorded on Solana" : ""}`;
   lines.push("", trust, `<i>Data as of ${hhmm(c.asOf)} · Data by CoinGecko</i>`);
 
   const row1: Keyboard[number] = [];
   if (c.memoUrl) row1.push({ text: "Open memo", url: c.memoUrl });
   row1.push(o.watching ? { text: "Stop watching", callback_data: `u:${c.mint}` } : { text: "👁 Watch", callback_data: `w:${c.mint}` });
   const row2: Keyboard[number] = [{ text: `Sources (${c.sources.length})`, callback_data: `src:${c.mint}` }, { text: "Mute", callback_data: `m:${c.mint}` }];
+  if (c.proofUrl) row2.push({ text: "Proof on Solana ↗", url: c.proofUrl });
   const keyboard: Keyboard = [row1, row2, marketLinks(c.mint)];
   if (c.verdict !== "High risk") keyboard.push([{ text: "Swap on Jupiter ↗", url: `https://jup.ag/swap/SOL-${c.mint}` }]);
   return { html: lines.join("\n"), keyboard };
@@ -643,4 +646,14 @@ Rook only reads your public balances. /unlink removes it.`);
     }
     return { checked: current.size, alerts };
   }
+}
+
+/** Deterministic record of a memo-less alert: what Rook checked, what it found and where the data came from. */
+export function checksReceipt(c: MemoCard): string {
+  return JSON.stringify({
+    kind: "rook-checks-receipt", v: 1, mint: c.mint, symbol: c.symbol, at: c.asOf,
+    verdict: c.verdict, approved: c.approved, gateReasons: c.gateReasons,
+    checks: c.checks.map((k) => ({ id: k.id, status: k.status, detail: k.detail })),
+    calledAt: c.calledAt ?? null, sources: c.sources,
+  }, null, 2);
 }

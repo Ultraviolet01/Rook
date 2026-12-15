@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Bot, checksCard, drainPct, inQuietHours, renderCard, type MemoCard } from "../src/bot.js";
+import { Bot, checksCard, checksReceipt, drainPct, inQuietHours, renderCard, type MemoCard } from "../src/bot.js";
 import { EvidenceLedger } from "../src/evidence.js";
 import { alertBlockers } from "../src/verdict.js";
 import { DEFAULT_SETTINGS, Store } from "../src/store.js";
@@ -82,6 +82,14 @@ describe("renderCard", () => {
     expect(html).toContain("AI memo pending");
     expect(html).not.toContain("Every figure matches its source");
     expect(keyboard.flat().some((b) => b.text === "Open memo")).toBe(false);
+  });
+  it("shows the on-chain proof of the checks on a memo-pending alert", () => {
+    const c = card({ memoPending: true, memoUrl: undefined, anchored: true, proofUrl: "https://explorer.solana.com/tx/abc?cluster=devnet" });
+    const { html, keyboard } = renderCard(c);
+    expect(html).toContain("checks recorded on Solana · AI memo pending");
+    expect(keyboard.flat().find((b) => b.text === "Proof on Solana ↗")).toMatchObject({ url: c.proofUrl });
+    expect(checksReceipt(c)).toBe(checksReceipt(c));
+    expect(JSON.parse(checksReceipt(c))).toMatchObject({ kind: "rook-checks-receipt", mint: c.mint });
   });
   it("spells out unknown holder concentration on the card", () => {
     const checks = [

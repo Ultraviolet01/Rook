@@ -1,9 +1,10 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { investigate } from "./agent.js";
 import { AiGuard, AiUnavailable } from "./ai-guard.js";
-import { anchorHash, loadKeypair, verifyAnchor } from "./anchor.js";
-import { Bot, checksCard, COMMANDS, toCard, type MemoCard } from "./bot.js";
+import { anchorHash, explorerUrl, loadKeypair, verifyAnchor } from "./anchor.js";
+import { Bot, checksCard, checksReceipt, COMMANDS, toCard, type MemoCard } from "./bot.js";
 import { CoinGecko } from "./coingecko.js";
 import type { Config } from "./config.js";
 import { fetchCandidates } from "./feeds.js";
@@ -168,6 +169,22 @@ export async function runBot(cfg: Config, opts: BotRunOptions) {
         // Claude is down: the token cleared triage and every safety check, so the alert goes out now, without a memo.
         alertWithoutMemo: async (c, _d, ledger) => {
           const card = checksCard(c.mint, ledger, c.symbol);
+          if (payer && card.approved) {
+            try {
+              const receipt = checksReceipt(card);
+              const hash = createHash("sha256").update(receipt).digest("hex");
+              const dir = join("memos", `${c.mint.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 48)}-${new Date().toISOString().replace(/[:.]/g, "-")}-checks`);
+              mkdirSync(dir, { recursive: true });
+              writeFileSync(join(dir, "receipt.json"), receipt);
+              writeFileSync(join(dir, "evidence.json"), JSON.stringify(ledger.all(), null, 2));
+              const signature = await anchorHash(hash, cfg.anchorRpc, payer);
+              writeFileSync(join(dir, "anchor.json"), JSON.stringify({ signature, hash, rpc: cfg.anchorRpc, signer: payer.publicKey.toBase58() }, null, 2));
+              card.anchored = true;
+              card.proofUrl = explorerUrl(signature, cfg.anchorRpc);
+            } catch (e) {
+              log(`anchoring checks for ${c.mint} failed: ${(e as Error).message}`);
+            }
+          }
           const sent = await bot.broadcast(card);
           log(`${card.symbol}: ${card.verdict} on the safety checks, AI memo pending · ${card.approved ? `sent to ${sent} chat(s)` : "held back"}`);
           return { verdict: card.verdict, approved: card.approved, gateReasons: card.gateReasons, memoDir: "", issues: 0, calledAt: card.calledAt };
