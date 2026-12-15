@@ -362,13 +362,6 @@ Rook rebuilds cost basis from on-chain history. That history is often incomplete
 - **Token-to-token swaps.** These are valued through the historical USD price of the token paid. This is an approximation.
 - **How the app shows it.** A per-token gain appears only when that token's history is complete. Otherwise it shows "history incomplete" or "cost unknown". The portfolio total is labelled an estimate and says what share of holdings it covers.
 
-## Design notes
-
-- Model: Claude Haiku 5.5 by default, with adaptive thinking, in a self-hosted tool loop (`src/agent.ts`) so judges can run it locally from this README. Set `ROOK_MODEL` to use another model (Sonnet and Opus also get server-side refusal fallback).
-- Tool inputs are validated with Zod before any request; Solana addresses must be base58.
-- API errors come back to the agent as tool errors, so it records a data gap and carries on instead of guessing.
-- `calculate` reads its inputs from named evidence fields and refuses any typed-in number other than unit constants.
-
 ## Layout
 
 ```
