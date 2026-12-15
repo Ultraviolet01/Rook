@@ -20,6 +20,27 @@ export function rpcLabel(url: string): string {
 /** A failure worth trying the next endpoint for: network errors, rate limits, server errors. */
 class EndpointError extends Error {}
 
+/** About 60,000 token accounts (roughly 150 bytes each in the response). Bigger lists are refused, not parsed. */
+export const MAX_LIST_BYTES = 8 * 1024 * 1024;
+
+/** A response body as text, aborting once it passes `max` bytes, so one huge answer can't exhaust memory. */
+export async function readCapped(res: Response, max: number): Promise<string> {
+  const len = Number(res.headers.get("content-length") ?? NaN);
+  if (Number.isFinite(len) && len > max) { await res.body?.cancel(); throw new Error(`response too large (${len} bytes)`); }
+  if (!res.body) return await res.text();
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) { await reader.cancel(); throw new Error(`response too large (over ${max} bytes)`); }
+    parts.push(value);
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+
 export class SolanaRpc {
   readonly urls: string[];
   /** Endpoints that failed recently are skipped until this time (ms). */
@@ -217,7 +238,9 @@ export class SolanaRpc {
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getProgramAccounts", params: [programId, config] }),
           signal: AbortSignal.timeout(timeoutMs),
         })) as Response;
-        const body = (await res.json()) as { result?: unknown; error?: { message: string } };
+        // Big tokens have hundreds of thousands of accounts: the full list would not fit in this server's memory.
+        // Read at most MAX_LIST_BYTES and give up past it; the caller then uses the 20-largest estimate.
+        const body = JSON.parse(await readCapped(res, MAX_LIST_BYTES)) as { result?: unknown; error?: { message: string } };
         if (res.ok && Array.isArray(body.result)) return body.result;
         lastErr = body.error?.message ?? `HTTP ${res.status}`;
       } catch (e) {
@@ -249,7 +272,7 @@ export class SolanaRpc {
     } catch { /* fall back to the largest accounts, as an estimate */ }
     if (all) {
       const byOwner = new Map<string, { account: string; owner: string; amount: number }[]>();
-      for (const a of all) byOwner.set(a.owner, [...(byOwner.get(a.owner) ?? []), a]);
+      for (const a of all) { const l = byOwner.get(a.owner); if (l) l.push(a); else byOwner.set(a.owner, [a]); }
       const total = (o: string) => byOwner.get(o)!.reduce((s, a) => s + a.amount, 0);
       const ranked = [...byOwner.keys()].filter((o) => total(o) > 0).sort((a, b) => total(b) - total(a));
       // Classify owners from the largest down until 10 of them could be holders (wallets or unclassified):

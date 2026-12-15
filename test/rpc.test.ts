@@ -86,3 +86,13 @@ describe("anchorMatches on a real Rook devnet transaction", () => {
     expect(await verifyAnchor(real.signature, real.hash.replace(/.$/, "0"), "https://api.devnet.solana.com", real.signer)).toBe(false);
   }, 30000);
 });
+
+import { readCapped } from "../src/solana.js";
+describe("readCapped", () => {
+  it("reads a small body and refuses one past the cap without buffering it all", async () => {
+    expect(await readCapped(new Response("x".repeat(100)), 1000)).toBe("x".repeat(100));
+    await expect(readCapped(new Response("x".repeat(5000)), 1000)).rejects.toThrow(/too large/);
+    const big = new Response("x".repeat(5000), { headers: { "content-length": "5000" } });
+    await expect(readCapped(big, 1000)).rejects.toThrow(/too large/);
+  });
+});
