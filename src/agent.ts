@@ -6,8 +6,10 @@ import { checkGrounding, type GroundingIssue } from "./grounding.js";
 import { checkVerdict, gate, type GateResult } from "./verdict.js";
 import { SolanaRpc } from "./solana.js";
 import { runTool, toolDefinitions, type ToolDeps } from "./tools.js";
+import { classify } from "./ai-guard.js";
+import { investigateGemini } from "./gemini.js";
 
-const SYSTEM = `You are Rook, a due-diligence analyst for Solana tokens. You write short memos that a trader or treasury manager can act on before buying.
+export const SYSTEM = `You are Rook, a due-diligence analyst for Solana tokens. You write short memos that a trader or treasury manager can act on before buying.
 
 How you work:
 - Gather data with your tools before writing. For a mint address, start with onchain_token, onchain_token_info, onchain_token_pools and solana_mint_account. For a name or ticker, find it with coingecko_search, then use coingecko_coin to get its Solana mint.
@@ -62,7 +64,23 @@ export interface RunOptions {
   maxTurns?: number;
 }
 
+/** Claude writes the memo; if Claude can't serve requests (credit, key, rate limit, overload) and a Gemini key is set,
+ * Gemini writes it instead. If both fail, Claude's error is rethrown so Rook carries on as it does without AI. */
 export async function investigate(target: string, cfg: Config, opts: RunOptions = {}): Promise<MemoResult> {
+  try {
+    return await investigateClaude(target, cfg, opts);
+  } catch (e) {
+    if (!classify(e) || !process.env.GEMINI_API_KEY || opts.client) throw e;
+    try {
+      return await investigateGemini(target, SYSTEM, cfg, { ...opts, deps: undefined });
+    } catch (g) {
+      console.error(`[${new Date().toISOString()}] Gemini backup failed too: ${(g as Error).message?.slice(0, 200)}`);
+      throw e;
+    }
+  }
+}
+
+async function investigateClaude(target: string, cfg: Config, opts: RunOptions = {}): Promise<MemoResult> {
   const client = opts.client ?? new Anthropic();
   const ledger = opts.deps?.ledger ?? new EvidenceLedger();
   const deps: ToolDeps = opts.deps ?? { cg: new CoinGecko(cfg), rpc: new SolanaRpc(cfg.solanaRpc), ledger };
