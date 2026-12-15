@@ -220,30 +220,6 @@ The bot is unlocked from the website: Settings → **Connect Telegram** opens it
 
 The bot uses long polling, so it needs no public server.
 
-## Wallet connect and web pages
-
-Set `ROOK_WEB_URL` (and `PORT`) and `rook bot` also serves a small web app:
-
-- **`/connect`: Sign in with Solana.** `/connect` in Telegram sends a one-time link that expires after 10 minutes. The link carries a random token, never the chat id. The page finds Phantom, Solflare or Backpack and asks the wallet to **sign a plain-text message** (Sign-In-With-Solana layout: domain, address, statement, nonce, issued and expiry times). The server checks the Ed25519 signature against the exact message it issued, then links the wallet to the chat. Nonces and links are single-use. No transaction is ever requested; Rook only reads public balances. `/unlink` removes the wallet.
-- **Holdings.** With a wallet linked, alerts and `/check` cards show "You hold N (x% of supply)", read with `getTokenAccountsByOwner`. A High risk verdict on a token you hold is sent even if you never watched it.
-- **`/memo/<id>`** renders the saved memo with its sources table; evidence ids link to their rows.
-- **`/proof/<id>`** recomputes the memo's SHA-256 and checks the anchoring transaction on Solana. The headline states the result of that check: unchanged, mismatch, chain unreachable, or not anchored.
-
-**Wallet analytics.** For a linked wallet, `/portfolio` in Telegram and the web overview show:
-
-- total value and 24h change (from each token's own 24h price change), SOL included;
-- every priced holding with value, share of portfolio, 24h change and Rook's latest approved verdict;
-- concentration (largest holding, top 3) and risk exposure: the share in tokens rated High risk and the share Rook hasn't researched;
-- tokens CoinGecko has no price for (often spam or dust) are counted, never valued. Balances come from Solana (`getBalance`, `getTokenAccountsByOwner` for both token programs); prices from CoinGecko's batch `onchain/simple/.../token_price` (30 tokens per call, up to 600 per wallet). Results are cached for a minute.
-
-**Overview.** Signing in with the wallet also opens a 30-day web session (an HttpOnly cookie; only its SHA-256 is stored). `GET /api/overview` returns everything a home screen needs as JSON: wallet analytics, watchlist, recent alerts, recent memos (held-back ones marked), the scout's last 24 hours (tokens seen, passed triage, researched, approved, held back) and alert settings. `/overview` renders it as the web app (Alerts, Activity, Portfolio, Settings); `POST /api/logout` ends the session.
-
-**Anchoring every alert.** When the anchor keypair exists (`rook keygen`, then fund it on devnet), every approved memo is anchored before it is sent, and its card says "fingerprint recorded on Solana". If anchoring fails the memo is still sent, without that line.
-
-**Watch my holdings (opt-in, off by default).** In /settings a user can turn on holdings watching. Only then, and only with a wallet they linked by signing, Rook keeps their top 10 tokens (worth $10+, stablecoins skipped) on their watchlist: hourly liquidity-drain alerts and High risk alerts. Turning it off or /unlink removes those watches; manual watches are kept.
-
-**Web app onboarding.** "Start watching" and "Open app" open `/overview`. Without a session the app is blurred behind a "Connect your Solana wallet" step (Sign in with Solana: one signed message, no transaction). After signing in, a second step asks before Rook reads anything: *Continue* starts the scan (balances from Solana, prices from CoinGecko, Rook's verdicts) with a progress animation; *Skip* goes straight to the overview, with a "Scan my wallet" button for later. Telegram is optional and lives in Settings: "Connect Telegram" opens the bot with a one-time link (`/start w_<token>`, 10 minutes), and the web account (wallet, scan choice, watchlist) moves onto that chat so alerts arrive there. Until then the account gets no Telegram messages.
-
 ## Deeper checks (no extra services)
 
 Besides the five gate checks, the agent can dig further with data Rook already has:
